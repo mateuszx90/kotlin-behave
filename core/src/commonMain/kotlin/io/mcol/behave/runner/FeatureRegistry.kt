@@ -8,7 +8,7 @@ package io.mcol.behave.runner
  * lets KMP tests run on platforms where runtime resource reading is unavailable or inconvenient
  * (e.g. iOS simulator sandbox).
  */
-object FeatureRegistry {
+public object FeatureRegistry {
     private val features = mutableMapOf<String, String>()
 
     fun register(path: String, content: String) {

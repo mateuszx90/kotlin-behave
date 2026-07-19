@@ -95,11 +95,11 @@ class StepBuilder<C>(val factory: () -> C) {
         afterStepHooks.add(StepHook.WithStepAndCtx(fn))
     }
 
-    fun Given(expr: String, fn: suspend (Params) -> Unit) = register(expr, fn)
-    fun When(expr: String, fn: suspend (Params) -> Unit) = register(expr, fn)
-    fun Then(expr: String, fn: suspend (Params) -> Unit) = register(expr, fn)
-    fun And(expr: String, fn: suspend (Params) -> Unit) = register(expr, fn)
-    fun But(expr: String, fn: suspend (Params) -> Unit) = register(expr, fn)
+    public fun Given(expr: String, fn: suspend (Params) -> Unit) = register(expr, fn)
+    public fun When(expr: String, fn: suspend (Params) -> Unit) = register(expr, fn)
+    public fun Then(expr: String, fn: suspend (Params) -> Unit) = register(expr, fn)
+    public fun And(expr: String, fn: suspend (Params) -> Unit) = register(expr, fn)
+    public fun But(expr: String, fn: suspend (Params) -> Unit) = register(expr, fn)
 
     fun pending(message: String = "Step is pending"): Nothing = throw PendingException(message)
 

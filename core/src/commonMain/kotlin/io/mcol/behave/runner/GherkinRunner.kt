@@ -12,7 +12,7 @@ import io.mcol.behave.steps.StepHook
 import io.mcol.behave.steps.StepInfo
 import kotlinx.coroutines.withTimeout
 
-data class ScenarioResult(
+public data class ScenarioResult(
     val name: String,
     val passed: Boolean,
     val pending: Boolean = false,
@@ -21,14 +21,14 @@ data class ScenarioResult(
     val failedStep: String? = null,
 )
 
-data class RunResult(
+public data class RunResult(
     val featureName: String,
     val scenarios: List<ScenarioResult>,
 ) {
     val hasFailures: Boolean get() = scenarios.any { !it.passed && !it.pending && !it.skipped }
 }
 
-class GherkinRunner<C>(
+public class GherkinRunner<C>(
     private val stepDefinitions: StepDefinitions<C>,
     private val tags: String? = null,
     private val retries: Int = 0,
