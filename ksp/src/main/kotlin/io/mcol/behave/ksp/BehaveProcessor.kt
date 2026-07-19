@@ -47,7 +47,7 @@ private data class StepBuildContext(
     val allStepInstances: List<FeatureFileParser.RawStep> = emptyList(), // every concrete step (Examples rows + standalone)
 )
 
-class BehaveProcessor(
+internal class BehaveProcessor(
     private val codeGenerator: CodeGenerator,
     private val logger: KSPLogger,
     private val options: Map<String, String>,

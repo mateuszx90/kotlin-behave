@@ -11,7 +11,7 @@ import io.mcol.behave.gherkin.MethodNameGenerator
  * any declared step method that no feature references (a "dead" step). Missing steps are already
  * a compile error, so this covers the opposite direction.
  */
-object BehaveLint {
+internal object BehaveLint {
     data class FeatureParseError(val file: String, val line: Int, val message: String)
 
     data class Result(

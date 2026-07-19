@@ -14,12 +14,13 @@ import org.gradle.api.tasks.testing.Test
  * }
  * ```
  */
-abstract class BehaveExtension {
+public abstract class BehaveExtension {
     /** Directory holding `.feature` files, relative to the project dir. Wired into the `behave.featureDir` KSP arg. */
-    var featureDir: String = DEFAULT_FEATURE_DIR
+    public var featureDir: String = DEFAULT_FEATURE_DIR
 
-    companion object {
-        const val DEFAULT_FEATURE_DIR: String = "src/test/resources"
+    public companion object {
+        /** Default feature directory when `behave { featureDir = … }` is not set. */
+        public const val DEFAULT_FEATURE_DIR: String = "src/test/resources"
     }
 }
 
@@ -32,7 +33,7 @@ abstract class BehaveExtension {
  * and `behave.projectDir` KSP args, registers the feature directory as a KSP task input,
  * and switches the test task to the JUnit Platform.
  */
-class KotlinBehavePlugin : Plugin<Project> {
+public class KotlinBehavePlugin : Plugin<Project> {
     override fun apply(project: Project) {
         val extension = project.extensions.create("behave", BehaveExtension::class.java)
 
@@ -82,7 +83,7 @@ class KotlinBehavePlugin : Plugin<Project> {
         }
     }
 
-    companion object {
+    internal companion object {
         const val BEHAVE_VERSION: String = "0.1.0"
         const val KOTEST_VERSION: String = "6.1.11"
     }

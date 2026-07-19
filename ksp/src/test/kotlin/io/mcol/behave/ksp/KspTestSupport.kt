@@ -21,7 +21,7 @@ import java.nio.file.Files
  * a temp project directory and wires those two options accordingly; the `path` passed to
  * `@BehaveFeature(...)` must match the key used in [compile]'s `features` map.
  */
-object KspTestSupport {
+internal object KspTestSupport {
 
     /** Outcome of a single processor run. */
     data class Outcome(
