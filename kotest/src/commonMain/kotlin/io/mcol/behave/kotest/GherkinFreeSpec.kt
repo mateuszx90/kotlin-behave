@@ -36,7 +36,7 @@ import io.mcol.behave.steps.StepInfo
  *
  * @param tags Optional tag filter expression, e.g. "@smoke and not @wip"
  */
-fun <C> FreeSpec.gherkin(
+public fun <C> FreeSpec.gherkin(
     path: String,
     steps: StepDefinitions<C>,
     tags: String? = null,
@@ -87,7 +87,7 @@ fun <C> FreeSpec.gherkin(
  *   each step is its own leaf test inside a scenario container (classic BDD IDE reporting,
  *   hooks run via beforeContainer/afterContainer).
  */
-fun <C> FreeSpec.gherkin(
+public fun <C> FreeSpec.gherkin(
     path: String,
     steps: StepDefinitions<C>,
     tags: String? = null,
@@ -177,7 +177,7 @@ fun <C> FreeSpec.gherkin(
     }
 }
 
-private suspend fun <C> dispatchHook(
+internal suspend fun <C> dispatchHook(
     hook: Hook<C>,
     info: ScenarioInfo,
     ctx: C,
@@ -188,7 +188,7 @@ private suspend fun <C> dispatchHook(
     }
 }
 
-private suspend fun <C> dispatchStepHook(
+internal suspend fun <C> dispatchStepHook(
     hook: StepHook<C>,
     info: StepInfo,
     ctx: C,
