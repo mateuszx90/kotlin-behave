@@ -1,0 +1,82 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:base",
+    ":dependencyDashboard",
+    ":semanticCommits",
+    "group:allNonMajor",
+    "schedule:weekly"
+  ],
+  "enableVulnerabilityAlerts": true,
+  "maven": {
+    "enabled": true
+  },
+  "gradle": {
+    "enabled": true
+  },
+  "kotlin": {
+    "enabled": true
+  },
+  "ignorePresets": [":preConcurrentMinorPatch"],
+  "packageRules": [
+    {
+      "description": "Automatically merge minor and patch updates for kotlin-stdlib",
+      "matchDatasources": ["maven"],
+      "matchPackagePatterns": ["org.jetbrains.kotlin:kotlin-stdlib"],
+      "automerge": true,
+      "automergeType": "pr",
+      "automergeStrategy": "squash",
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "Automatically merge minor and patch updates for testing libraries",
+      "matchDatasources": ["maven"],
+      "matchPackagePatterns": [
+        "io.kotest:.*",
+        "org.junit.*",
+        "junit:.*"
+      ],
+      "automerge": true,
+      "automergeType": "pr",
+      "automergeStrategy": "squash",
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "Automatically merge gradle wrapper updates",
+      "matchDatasources": ["gradle-version"],
+      "automerge": true,
+      "automergeType": "pr",
+      "automergeStrategy": "squash"
+    },
+    {
+      "description": "Require approval for major version updates",
+      "matchUpdateTypes": ["major"],
+      "assignees": ["@me"],
+      "labels": ["breaking-change", "requires-review"]
+    },
+    {
+      "description": "Group all kotlin compiler updates",
+      "matchPackagePatterns": ["org.jetbrains.kotlin:.*"],
+      "groupName": "Kotlin ecosystem"
+    },
+    {
+      "description": "Weekly schedule for all dependencies",
+      "schedule": ["before 3am on monday"]
+    }
+  ],
+  "prConcurrentLimit": 3,
+  "prCreation": "immediate",
+  "semanticCommits": "enabled",
+  "commitMessagePrefix": "chore(deps): ",
+  "commitMessageAction": "update",
+  "commitMessageTopic": "{{depName}}",
+  "vulnerabilityAlerts": {
+    "labels": ["security"],
+    "assignees": ["@me"],
+    "reviewers": []
+  },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["before 3am on monday"]
+  }
+}
