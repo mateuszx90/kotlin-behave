@@ -24,7 +24,8 @@ modules. Four levers, staged so nothing breaks mid-migration:
 - [ ] **T3 — Public-surface triage, per module.** Walk each module's explicit-API warnings;
   mark `internal` what consumers/KSP-generated code never touch, `public` what they do. See
   the surface table below. One commit per module keeps diffs reviewable.
-    - [ ] `annotations` (already all public API — likely just confirm + explicit modifiers)
+    - [x] `annotations` — all 8 annotations marked `public`; already fully KDoc'd → module is
+      explicit-API-clean and documentation-complete.
     - [ ] `gherkin` (model + `ValueValidation` public; parser internals `internal`)
     - [ ] `core` (step DSL + runner entry points public; helpers/builders `internal`) ← biggest
     - [ ] `kotest` (`gherkin()` entry points public; glue `internal`)

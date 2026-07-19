@@ -15,7 +15,7 @@ import kotlin.reflect.KClass
  */
 @Target(AnnotationTarget.CLASS)
 @Retention(AnnotationRetention.SOURCE)
-annotation class BehaveFeature(
+public annotation class BehaveFeature(
     val path: String,
     val generateTest: Boolean = true,
 )
@@ -41,7 +41,7 @@ annotation class BehaveFeature(
  */
 @Target(AnnotationTarget.CLASS)
 @Retention(AnnotationRetention.SOURCE)
-annotation class Retry(
+public annotation class Retry(
     val times: Int = 1,
 )
 
@@ -60,7 +60,7 @@ annotation class Retry(
 @Target(AnnotationTarget.CLASS)
 @Repeatable
 @Retention(AnnotationRetention.SOURCE)
-annotation class BehaveType(
+public annotation class BehaveType(
     val placeholder: String = "",
     val type: KClass<*>,
     val fields: Array<String> = [],
@@ -92,7 +92,7 @@ annotation class BehaveType(
  */
 @Target(AnnotationTarget.CLASS)
 @Retention(AnnotationRetention.BINARY)
-annotation class StepsMixin
+public annotation class StepsMixin
 
 /**
  * Marks a step override that is **intentionally divergent** from a same-named step
@@ -124,7 +124,7 @@ annotation class StepsMixin
  */
 @Target(AnnotationTarget.FUNCTION)
 @Retention(AnnotationRetention.BINARY)
-annotation class DivergentStep
+public annotation class DivergentStep
 
 /**
  * Marks a parameter for lossy type casting in generated step definitions.
@@ -137,7 +137,7 @@ annotation class DivergentStep
  */
 @Target(AnnotationTarget.VALUE_PARAMETER)
 @Retention(AnnotationRetention.SOURCE)
-annotation class BehaveCast(
+public annotation class BehaveCast(
     val lossy: Boolean = true,
 )
 
@@ -173,7 +173,7 @@ annotation class BehaveCast(
  */
 @Target(AnnotationTarget.VALUE_PARAMETER)
 @Retention(AnnotationRetention.SOURCE)
-annotation class Type(
+public annotation class Type(
     val type: KClass<*>,
 )
 
@@ -199,4 +199,4 @@ annotation class Type(
  */
 @Target(AnnotationTarget.FUNCTION)
 @Retention(AnnotationRetention.SOURCE)
-annotation class TypeConverter
+public annotation class TypeConverter
