@@ -1,8 +1,32 @@
 plugins {
     `maven-publish`
+    signing
 }
 
 publishing {
+    repositories {
+        // Sonatype staging repository (only when publishing a release)
+        if (project.hasProperty("build.release")) {
+            maven {
+                name = "sonatypeStaging"
+                url = uri("https://s01.oss.sonatype.org/service/local/staging/deploy/maven2/")
+                credentials {
+                    username = System.getenv("SONATYPE_USERNAME") ?: ""
+                    password = System.getenv("SONATYPE_PASSWORD") ?: ""
+                }
+            }
+        }
+        // SNAPSHOT repository for canary/development builds
+        maven {
+            name = "sonatypeSnapshots"
+            url = uri("https://s01.oss.sonatype.org/content/repositories/snapshots/")
+            credentials {
+                username = System.getenv("SONATYPE_USERNAME") ?: ""
+                password = System.getenv("SONATYPE_PASSWORD") ?: ""
+            }
+        }
+    }
+
     publications.withType<MavenPublication> {
         pom {
             description = "BDD testing framework for Kotlin Multiplatform"
@@ -28,4 +52,19 @@ publishing {
             }
         }
     }
+}
+
+// GPG signing configuration (only when publishing)
+signing {
+    // Read from environment variables (set by CI/GitHub Actions) or gradle.properties
+    val signingKeyId = System.getenv("SIGNING_KEY_ID") ?: ""
+    val signingPassword = System.getenv("SIGNING_PASSWORD") ?: ""
+    val signingSecretKeyRingFile = System.getenv("SIGNING_SECRET_KEY_RING_FILE") ?: ""
+
+    if (signingKeyId.isNotEmpty()) {
+        useInMemoryPgpKeys(signingKeyId, signingSecretKeyRingFile, signingPassword)
+    }
+
+    // Sign all publications
+    sign(publishing.publications)
 }
