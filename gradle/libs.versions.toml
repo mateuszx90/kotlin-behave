@@ -5,6 +5,7 @@ kotest = "6.1.11"
 kotest-plugin = "6.2.1"
 ksp = "2.3.9"
 detekt = "1.23.8"
+kover = "0.9.9"
 spotless = "8.7.0"
 license-report = "2.9"
 kotlinpoet = "2.3.0"
@@ -16,6 +17,7 @@ kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotest = { id = "io.kotest", version.ref = "kotest-plugin" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 detekt = { id = "io.gitlab.arturbosch.detekt", version.ref = "detekt" }
+kover = { id = "org.jetbrains.kotlinx.kover", version.ref = "kover" }
 spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }
 license-report = { id = "com.github.jk1.dependency-license-report", version.ref = "license-report" }
 

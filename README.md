@@ -168,6 +168,22 @@ silent duplication is never allowed. Choose one:
 
 Full examples in [KSP Code Generation](docs/ksp.md#sharing-steps-across-features).
 
+## Code coverage
+
+Coverage is measured with [kotlinx-kover](https://github.com/Kotlin/kotlinx-kover) across
+every module (KMP modules via their JVM target). Generate one aggregated report from the
+repo root:
+
+```bash
+./gradlew koverHtmlReport   # build/reports/kover/html/index.html
+./gradlew koverXmlReport    # build/reports/kover/report.xml (for CI / Codecov)
+```
+
+Generated code (the embedded `.feature` registry, KSP-generated `*StepsSpec` / `*GherkinTest`
+runners) and the `examples` demo sources are excluded, so the numbers reflect the
+hand-written library. CI runs `koverXmlReport` and uploads the report as a build artifact;
+there is no failing coverage threshold.
+
 ## Documentation
 
 | Page | Content |

@@ -7,6 +7,7 @@ plugins {
     alias(libs.plugins.kotlin.multiplatform) apply false
     alias(libs.plugins.kotlin.jvm) apply false
     alias(libs.plugins.detekt)
+    alias(libs.plugins.kover)
     alias(libs.plugins.spotless)
     alias(libs.plugins.license.report)
 }
@@ -53,6 +54,41 @@ spotless {
         target("**/*.kts")
         targetExclude("**/build/**")
         ktlint("1.5.0")
+    }
+}
+
+// --- Code coverage (kotlinx-kover) ---------------------------------------------------
+// Every module gets the Kover plugin; it measures each one's JVM test task (KMP modules →
+// jvmTest, JVM modules → test). The root project is the AGGREGATOR: the `kover(project(...))`
+// dependencies below merge every module's coverage into one report, so
+// `./gradlew koverHtmlReport` (human) / `koverXmlReport` (CI) at the root emit a single
+// whole-library report under `build/reports/kover/`. Generated code and the example/demo
+// sources are filtered out so the numbers reflect the hand-written library only.
+subprojects {
+    apply(plugin = "org.jetbrains.kotlinx.kover")
+}
+
+dependencies {
+    kover(project(":gherkin"))
+    kover(project(":core"))
+    kover(project(":kotest"))
+    kover(project(":annotations"))
+    kover(project(":ksp"))
+    kover(project(":gradle-plugin"))
+    // examples are included so their BDD suites count toward the library's coverage; the
+    // example classes themselves are excluded from the denominator by the package filter below.
+    kover(project(":examples"))
+}
+
+kover {
+    reports {
+        filters {
+            excludes {
+                classes("io.mcol.behave.generated.*") // embedded .feature registry (generated)
+                classes("*StepsSpec", "*GherkinTest") // KSP-generated step runners
+                packages("io.mcol.behave.examples") // demo sources — exercise the lib, not covered themselves
+            }
+        }
     }
 }
 

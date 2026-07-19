@@ -24,7 +24,17 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
-      - run: ./gradlew check
+        # `check` runs every JVM/JS/Linux test; koverXmlReport/koverHtmlReport reuse that
+        # same run to emit the aggregated coverage report (one Gradle invocation so the
+        # always-rerun Test tasks execute once). No coverage threshold gate — report only.
+      - run: ./gradlew check koverXmlReport koverHtmlReport
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-report
+          path: build/reports/kover/**
+          retention-days: 7
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@v7
