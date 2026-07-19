@@ -7,6 +7,7 @@ plugins {
     alias(libs.plugins.kotlin.multiplatform) apply false
     alias(libs.plugins.kotlin.jvm) apply false
     alias(libs.plugins.detekt)
+    alias(libs.plugins.dokka)
     alias(libs.plugins.kover)
     alias(libs.plugins.spotless)
     alias(libs.plugins.license.report)
@@ -90,6 +91,35 @@ kover {
             }
         }
     }
+}
+
+// --- Public API discipline + docs (PUBLIC_API_PLAN.md) --------------------------------
+// The six PUBLISHED library modules (examples is demo code, excluded). Reused below for
+// explicit-API mode and Dokka aggregation.
+val libraryModules = listOf(":annotations", ":gherkin", ":core", ":kotest", ":ksp", ":gradle-plugin")
+
+configure(libraryModules.map { project(it) }) {
+    // T1 — Explicit API mode in WARNING mode: every implicitly-public declaration becomes a
+    // build warning (non-breaking). Flip to strict `explicitApi()` after the surface triage
+    // (PUBLIC_API_PLAN.md T3/T5). Both KMP and JVM extensions inherit explicitApiWarning().
+    plugins.withId("org.jetbrains.kotlin.multiplatform") {
+        extensions.configure<org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension> { explicitApiWarning() }
+    }
+    plugins.withId("org.jetbrains.kotlin.jvm") {
+        extensions.configure<org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension> { explicitApiWarning() }
+    }
+
+    // T2 — Dokka (DGPv2) per module; the root aggregates them (dokka(project(...)) below).
+    // reportUndocumented turns missing KDoc into warnings — the worklist for T4.
+    apply(plugin = "org.jetbrains.dokka")
+    extensions.configure<org.jetbrains.dokka.gradle.DokkaExtension> {
+        dokkaSourceSets.configureEach { reportUndocumented.set(true) }
+    }
+}
+
+// Root is the Dokka AGGREGATOR: `./gradlew dokkaGenerate` → one HTML site at build/dokka/html.
+dependencies {
+    libraryModules.forEach { dokka(project(it)) }
 }
 
 // CVE pin — opentelemetry-api ≤ 1.61.0 is vulnerable to unbounded memory / CPU
