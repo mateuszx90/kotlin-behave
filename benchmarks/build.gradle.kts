@@ -29,7 +29,11 @@ tasks.register("benchmarkReport") {
     description = "Run benchmarks and generate a summary report"
     dependsOn("jmh")
     doLast {
-        val resultsFile = layout.buildDirectory.file("benchmarks-results.json").get().asFile
+        val resultsFile =
+            layout.buildDirectory
+                .file("benchmarks-results.json")
+                .get()
+                .asFile
         if (resultsFile.exists()) {
             println("\n📊 Benchmark Results: ${resultsFile.absolutePath}")
             println("Parse with JMH CLI tool or open in JMH visualizer")

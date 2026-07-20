@@ -15,8 +15,15 @@ public class StringColumn(
     private val minLength = if (nullable) 0 else minLength
     private val maxLength = maxLength
 
-    override fun parse(value: String): String? =
-        if (value.isEmpty() && nullable) null else value
+    override fun parse(value: String): String? {
+        if (value.isEmpty()) {
+            if (nullable) return null
+            throw IllegalArgumentException("Required field")
+        }
+        if (value.length < minLength) throw IllegalArgumentException("Length must be >= $minLength")
+        if (value.length > maxLength) throw IllegalArgumentException("Length must be <= $maxLength")
+        return value
+    }
 
     override fun validate(value: String?): String? {
         if (value == null) return if (nullable) null else "Required field"
@@ -41,7 +48,10 @@ public class IntColumn(
     override fun parse(value: String): Int? {
         if (value.isEmpty()) return if (nullable) null else throw IllegalArgumentException("Required")
         return try {
-            value.toInt()
+            val parsed = value.toInt()
+            if (parsed < min) throw IllegalArgumentException("Value must be >= $min")
+            if (parsed > max) throw IllegalArgumentException("Value must be <= $max")
+            parsed
         } catch (e: NumberFormatException) {
             throw IllegalArgumentException("'$value' is not a valid integer")
         }
@@ -70,7 +80,10 @@ public class LongColumn(
     override fun parse(value: String): Long? {
         if (value.isEmpty()) return if (nullable) null else throw IllegalArgumentException("Required")
         return try {
-            value.toLong()
+            val parsed = value.toLong()
+            if (parsed < min) throw IllegalArgumentException("Value must be >= $min")
+            if (parsed > max) throw IllegalArgumentException("Value must be <= $max")
+            parsed
         } catch (e: NumberFormatException) {
             throw IllegalArgumentException("'$value' is not a valid long integer")
         }
@@ -99,7 +112,10 @@ public class DoubleColumn(
     override fun parse(value: String): Double? {
         if (value.isEmpty()) return if (nullable) null else throw IllegalArgumentException("Required")
         return try {
-            value.toDouble()
+            val parsed = value.toDouble()
+            if (parsed < min) throw IllegalArgumentException("Value must be >= $min")
+            if (parsed > max) throw IllegalArgumentException("Value must be <= $max")
+            parsed
         } catch (e: NumberFormatException) {
             throw IllegalArgumentException("'$value' is not a valid decimal number")
         }
@@ -158,7 +174,7 @@ public class EnumColumn<T : Enum<T>>(
 
         throw IllegalArgumentException(
             "'$value' is not a valid ${enumClass.simpleName}. " +
-                "Expected one of: ${constants.joinToString(", ") { it.name }}"
+                "Expected one of: ${constants.joinToString(", ") { it.name }}",
         )
     }
 
@@ -181,7 +197,7 @@ public class DurationColumn(
             ValueValidation.toDuration(value)
         } catch (e: Exception) {
             throw IllegalArgumentException(
-                "'$value' is not a valid Duration (expected e.g. \"1500ms\", \"2s\", \"1.5h\")"
+                "'$value' is not a valid Duration (expected e.g. \"1500ms\", \"2s\", \"1.5h\")",
             )
         }
     }
@@ -261,12 +277,138 @@ public fun TypedTable.double(
 
 public fun TypedTable.boolean(): BooleanColumn = BooleanColumn("")
 
-public inline fun <reified T : Enum<T>> TypedTable.enum(): EnumColumn<T> =
-    EnumColumn("", T::class)
+public inline fun <reified T : Enum<T>> TypedTable.enum(): EnumColumn<T> = EnumColumn("", T::class)
 
 public fun TypedTable.duration(): DurationColumn = DurationColumn("")
 
 public fun TypedTable.email(): EmailColumn = EmailColumn("")
 
-public fun TypedTable.stringList(delimiter: String = ","): StringListColumn =
-    StringListColumn("", delimiter)
+public fun TypedTable.stringList(delimiter: String = ","): StringListColumn = StringListColumn("", delimiter)
+
+/**
+ * Custom converter for date/time types. Subclass to provide custom parsing logic.
+ */
+public interface ColumnConverter<T> {
+    fun parse(value: String): T?
+}
+
+/**
+ * Registry for custom column converters. Allows users to override default parsing.
+ */
+public class ConverterRegistry {
+    private val converters = mutableMapOf<String, ColumnConverter<*>>()
+
+    public fun <T> register(type: String, converter: ColumnConverter<T>) {
+        converters[type] = converter
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    public fun <T> get(type: String): ColumnConverter<T>? = converters[type] as? ColumnConverter<T>
+}
+
+/**
+ * Global default converter registry.
+ */
+public val defaultConverterRegistry: ConverterRegistry = ConverterRegistry()
+
+/**
+ * Local date column with customizable format. Default: yyyy-MM-dd.
+ * Value stored as string "yyyy-MM-dd" (since we can't use java.time in commonMain).
+ */
+public class LocalDateColumn(
+    name: String,
+    private val format: String = "yyyy-MM-dd",
+    nullable: Boolean = false,
+    private val converter: ColumnConverter<String>? = null,
+) : TypedColumnDefinition<String>(name, nullable) {
+    override fun parse(value: String): String? {
+        if (value.isEmpty()) return if (nullable) null else throw IllegalArgumentException("Required")
+
+        return if (converter != null) {
+            converter.parse(value) ?: throw IllegalArgumentException("Invalid date format")
+        } else {
+            // Default: validate ISO 8601 format (yyyy-MM-dd)
+            if (value.matches(Regex("\\d{4}-\\d{2}-\\d{2}"))) {
+                value
+            } else {
+                throw IllegalArgumentException("Invalid date format, expected $format")
+            }
+        }
+    }
+
+    override fun validate(value: String?): String? {
+        if (value == null) return if (nullable) null else "Required field"
+        return null
+    }
+}
+
+/**
+ * Local time column with customizable format. Default: HH:mm:ss.
+ * Value stored as string "HH:mm:ss" (since we can't use java.time in commonMain).
+ */
+public class LocalTimeColumn(
+    name: String,
+    private val format: String = "HH:mm:ss",
+    nullable: Boolean = false,
+    private val converter: ColumnConverter<String>? = null,
+) : TypedColumnDefinition<String>(name, nullable) {
+    override fun parse(value: String): String? {
+        if (value.isEmpty()) return if (nullable) null else throw IllegalArgumentException("Required")
+
+        return if (converter != null) {
+            converter.parse(value) ?: throw IllegalArgumentException("Invalid time format")
+        } else {
+            // Default: validate HH:mm:ss or HH:mm:ss.SSS
+            if (value.matches(Regex("\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?"))) {
+                value
+            } else {
+                throw IllegalArgumentException("Invalid time format, expected $format")
+            }
+        }
+    }
+
+    override fun validate(value: String?): String? {
+        if (value == null) return if (nullable) null else "Required field"
+        return null
+    }
+}
+
+/**
+ * Zoned date-time column with customizable format. Default: ISO 8601 with timezone.
+ * Value stored as string "yyyy-MM-dd'T'HH:mm:ss+HH:mm".
+ */
+public class ZonedDateTimeColumn(
+    name: String,
+    private val format: String = "ISO 8601",
+    nullable: Boolean = false,
+    private val converter: ColumnConverter<String>? = null,
+) : TypedColumnDefinition<String>(name, nullable) {
+    override fun parse(value: String): String? {
+        if (value.isEmpty()) return if (nullable) null else throw IllegalArgumentException("Required")
+
+        return if (converter != null) {
+            converter.parse(value) ?: throw IllegalArgumentException("Invalid datetime format")
+        } else {
+            // Default: validate ISO 8601 with timezone
+            if (value.matches(Regex("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}[+-]\\d{2}:\\d{2}"))) {
+                value
+            } else {
+                throw IllegalArgumentException("Invalid datetime format, expected $format")
+            }
+        }
+    }
+
+    override fun validate(value: String?): String? {
+        if (value == null) return if (nullable) null else "Required field"
+        return null
+    }
+}
+
+/**
+ * Extension functions for date/time column builders.
+ */
+public fun TypedTable.localDate(format: String = "yyyy-MM-dd", converter: ColumnConverter<String>? = null): LocalDateColumn = LocalDateColumn("", format, converter = converter)
+
+public fun TypedTable.localTime(format: String = "HH:mm:ss", converter: ColumnConverter<String>? = null): LocalTimeColumn = LocalTimeColumn("", format, converter = converter)
+
+public fun TypedTable.zonedDateTime(format: String = "ISO 8601", converter: ColumnConverter<String>? = null): ZonedDateTimeColumn = ZonedDateTimeColumn("", format, converter = converter)

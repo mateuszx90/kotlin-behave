@@ -1,12 +1,15 @@
 package io.mcol.behave.benchmarks
 
 import io.mcol.behave.gherkin.ValueValidation
-import kotlin.time.Duration
 import org.openjdk.jmh.annotations.*
 import java.util.concurrent.TimeUnit
 
 enum class TestStatus {
-    ACTIVE, INACTIVE, PENDING, ARCHIVED, DELETED
+    ACTIVE,
+    INACTIVE,
+    PENDING,
+    ARCHIVED,
+    DELETED,
 }
 
 @BenchmarkMode(Mode.AverageTime)

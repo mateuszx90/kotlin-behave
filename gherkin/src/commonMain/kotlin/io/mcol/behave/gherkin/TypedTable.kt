@@ -1,7 +1,5 @@
 package io.mcol.behave.gherkin
 
-import kotlin.reflect.KClass
-
 /**
  * Type-safe base class for Gherkin data tables.
  *
@@ -9,50 +7,28 @@ import kotlin.reflect.KClass
  *
  * Example:
  * ```kotlin
- * class UserTable : TypedTable {
- *     val name by string()
- *     val age by int(min = 18, max = 150)
- *     val role by enum<Role>()
+ * class UserTable : TypedTable() {
+ *     override fun getSchemaColumns() = listOf(
+ *         StringColumn("name"),
+ *         IntColumn("age", min = 18, max = 150),
+ *         EnumColumn("role", Role::class),
+ *     )
  * }
  *
  * // Parse from Gherkin table
- * val users = UserTable.fromGherkin(gherkinTable)
+ * val users = UserTable().parseGherkin(gherkinTable)
  * for (row in users.rows) {
  *     println("${row["name"]}, age ${row["age"]}, role ${row["role"]}")
  * }
  * ```
  */
 public abstract class TypedTable {
-    protected var _rows: List<TypedTableRow> = emptyList()
+    private var _rows: List<TypedTableRow> = emptyList()
 
     public open val rows: List<TypedTableRow> get() = _rows
 
     /**
-     * Convert from GherkinTable with validation.
-     *
-     * @param table The source Gherkin table
-     * @return Parsed and validated TypedTable
-     * @throws TableValidationException if table doesn't match schema
-     */
-    public companion object {
-        public fun <T : TypedTable> fromGherkin(
-            table: GherkinTable,
-            schemaClass: KClass<T>,
-        ): T = fromGherkin(table, schemaClass, strictValidation = true)
-
-        public fun <T : TypedTable> fromGherkin(
-            table: GherkinTable,
-            schemaClass: KClass<T>,
-            strictValidation: Boolean,
-        ): T {
-            val instance = schemaClass.constructors.first().call()
-            instance.parseGherkin(table, strictValidation)
-            return instance
-        }
-    }
-
-    /**
-     * Parse Gherkin table into this schema (internal API).
+     * Parse Gherkin table into this schema.
      */
     public fun parseGherkin(
         table: GherkinTable,
@@ -62,7 +38,7 @@ public abstract class TypedTable {
 
         if (strictValidation && table.headers.size != schema.size) {
             throw TableValidationException(
-                "Column count mismatch: expected ${schema.size}, got ${table.headers.size}"
+                "Column count mismatch: expected ${schema.size}, got ${table.headers.size}",
             )
         }
 
@@ -70,7 +46,7 @@ public abstract class TypedTable {
             for ((idx, header) in table.headers.withIndex()) {
                 if (idx < schema.size && schema[idx].name != header) {
                     throw TableValidationException(
-                        "Column name mismatch at index $idx: expected '${schema[idx].name}', got '$header'"
+                        "Column name mismatch at index $idx: expected '${schema[idx].name}', got '$header'",
                     )
                 }
             }
@@ -101,11 +77,17 @@ public abstract class TypedTable {
             val columnDef = schema.find { it.name == header }
             if (columnDef != null) {
                 try {
-                    val value = columnDef.parse(row[idx])
+                    @Suppress("UNCHECKED_CAST")
+                    val typed = columnDef as TypedColumnDefinition<Any?>
+                    val value = typed.parse(row[idx])
+                    val error = typed.validate(value)
+                    if (error != null) {
+                        throw IllegalArgumentException(error)
+                    }
                     values[header] = value
                 } catch (e: Exception) {
                     throw TableValidationException(
-                        "Row ${rowIndex + 1}: Invalid value for '$header': ${row[idx]}\n${e.message}"
+                        "Row ${rowIndex + 1}: Invalid value for '$header': ${row[idx]}\n${e.message}",
                     )
                 }
             }
@@ -123,6 +105,12 @@ public abstract class TypedTable {
             schemaHeaders.map { header -> row[header]?.toString() ?: "" }
         }
         return GherkinTable(schemaHeaders, convertedRows)
+    }
+
+    public companion object {
+        public inline fun <reified T : TypedTable> create(table: GherkinTable): T = T::class.constructors.first().call().parseGherkin(table) as T
+
+        public inline fun <reified T : TypedTable> create(table: GherkinTable, strictValidation: Boolean): T = T::class.constructors.first().call().parseGherkin(table, strictValidation) as T
     }
 }
 
@@ -155,5 +143,4 @@ public abstract class TypedColumnDefinition<T>(
 /**
  * Validation exception with detailed error information.
  */
-public class TableValidationException(message: String, cause: Throwable? = null) :
-    Exception(message, cause)
+public class TableValidationException(message: String, cause: Throwable? = null) : Exception(message, cause)

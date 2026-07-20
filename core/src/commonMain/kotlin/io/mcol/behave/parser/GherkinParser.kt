@@ -113,7 +113,7 @@ object GherkinParser {
             inExamples = false
         }
 
-        fun parseTableRow(line: String): List<String> = io.mcol.behave.gherkin.GherkinTable.splitRow(line)
+        fun parseTableRow(line: String): List<String> = io.mcol.behave.gherkin.GherkinTableSplitter.splitRow(line)
 
         var li = 0
         while (li < rawLines.size) {
