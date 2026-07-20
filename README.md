@@ -197,6 +197,7 @@ there is no failing coverage threshold.
 | [Benchmarks](benchmarks/README.md) | JMH benchmarks for parsing, tables, type validation, registry, execution |
 | [Type-Safe Tables (Proposal)](TYPE_SAFE_TABLES_PROPOSAL.md) | Optional auto-generated table builders, fluent API, type validation |
 | [Type-Safe Tables (Setup)](TYPE_SAFE_TABLES_SETUP.md) | Configuration, migration path, multi-language support |
+| [Type-Safe Tables (Per-Feature)](TYPE_SAFE_TABLES_ANNOTATION.md) | Per-feature control via @BehaveFeature flag, gradual migration |
 | [Examples](examples/README.md) | 19 runnable examples covering every feature |
 
 ## Examples

@@ -42,6 +42,26 @@ class UserSteps : UserStepsSpec {
 
 ---
 
+## Quick Control: Per-Feature Flag
+
+Override the global setting for **specific features** using the `@BehaveFeature` annotation:
+
+```kotlin
+// Global default (build.gradle.kts)
+behave { typeTableGeneration = false }
+
+// Override for specific features
+@BehaveFeature("features/users.feature", typeTableGeneration = true)
+class UserSteps : UserStepsSpec { ... }  // ✅ Type-safe (overrides global)
+
+@BehaveFeature("features/legacy.feature")
+class LegacySteps : LegacyStepsSpec { ... }  // Uses global (false)
+```
+
+**See:** [TYPE_SAFE_TABLES_ANNOTATION.md](TYPE_SAFE_TABLES_ANNOTATION.md) for detailed per-feature control strategies.
+
+---
+
 ## Configuration
 
 ### Gradle DSL (Plugin)
