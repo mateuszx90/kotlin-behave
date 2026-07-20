@@ -192,6 +192,7 @@ there is no failing coverage threshold.
 | [Core API](docs/core.md) | `:core` standalone — step builder DSL, runner, type registry, hooks, custom parameter types |
 | [Kotest Integration](docs/kotest.md) | FreeSpec wiring, per-scenario setup, step-level reporting, tag filtering |
 | [KSP Code Generation](docs/ksp.md) | `@BehaveFeature`, `@Type`, `@TypeConverter`, `@BehaveType`, `@BehaveCast`, `@StepsMixin`, `@DivergentStep`, generated format |
+| [Performance Policy](PERFORMANCE_POLICY.md) | Regression thresholds, justification workflow, approval process |
 | [Performance Guide](PERFORMANCE_GUIDE.md) | Benchmarking, profiling, optimization strategies, regression testing |
 | [Benchmarks](benchmarks/README.md) | JMH benchmarks for parsing, tables, type validation, registry, execution |
 | [Examples](examples/README.md) | 19 runnable examples covering every feature |

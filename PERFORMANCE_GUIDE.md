@@ -2,6 +2,8 @@
 
 This document covers performance characteristics of kotlin-behave, how to measure performance, and how to optimize for your use case.
 
+**For CI regression policies:** See [PERFORMANCE_POLICY.md](PERFORMANCE_POLICY.md) — defines thresholds (<10% noise, 10-25% warning, >25% blocks merge), justification workflow, and approval process.
+
 ## Quick Reference — Performance Targets
 
 **These targets are LOCAL MACHINE measurements.** CI measurements will be 2-5x slower due to shared hardware.

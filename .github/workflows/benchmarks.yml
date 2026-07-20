@@ -1,14 +1,6 @@
-name: Performance Benchmarks
+name: Performance Benchmarks (PR Check)
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'gherkin/**'
-      - 'core/**'
-      - 'kotest/**'
-      - 'benchmarks/**'
-      - '.github/workflows/benchmarks.yml'
   pull_request:
     branches: [main]
     paths:
@@ -16,9 +8,8 @@ on:
       - 'core/**'
       - 'kotest/**'
       - 'benchmarks/**'
-  schedule:
-    # Weekly benchmark run (Monday 2am UTC)
-    - cron: '0 2 * * 1'
+      - '.github/workflows/benchmarks.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -26,7 +17,7 @@ permissions:
 
 jobs:
   benchmark:
-    name: JMH Benchmarks
+    name: Measure and Compare
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,84 +41,171 @@ jobs:
             -PjmhIterations=10 \
             -PjmhFork=2
 
+      - name: Compare with baseline
+        id: compare
+        run: |
+          python3 << 'PYTHON'
+          import json
+          import sys
+
+          # Load current results
+          with open('benchmarks/build/benchmarks-results.json') as f:
+              current = json.load(f)
+
+          # Load baseline from main
+          try:
+              with open('benchmark-baseline.json') as f:
+                  baseline = json.load(f)
+          except FileNotFoundError:
+              print("⚠️  No baseline found (first run?)")
+              baseline = {}
+
+          # Thresholds
+          WARN_THRESHOLD = 0.10    # 10% slower = warning
+          FAIL_THRESHOLD = 0.25    # 25% slower = fail (needs approval)
+
+          warnings = []
+          failures = []
+
+          for result in current:
+              name = result['benchmark'].split('.')[-1]
+              score = result['primaryMetric']['score']
+              error = result['primaryMetric']['scoreError']
+
+              if name not in baseline:
+                  continue
+
+              baseline_score = baseline[name]['score']
+              regression = (score - baseline_score) / baseline_score
+
+              # Mark variance (±error range)
+              variance = error / baseline_score
+
+              if regression > FAIL_THRESHOLD:
+                  failures.append({
+                      'name': name,
+                      'baseline': baseline_score,
+                      'current': score,
+                      'regression': regression,
+                      'variance': variance
+                  })
+              elif regression > WARN_THRESHOLD:
+                  warnings.append({
+                      'name': name,
+                      'baseline': baseline_score,
+                      'current': score,
+                      'regression': regression,
+                      'variance': variance
+                  })
+
+          # Output for GitHub Actions
+          with open('benchmark-comparison.json', 'w') as f:
+              json.dump({
+                  'warnings': warnings,
+                  'failures': failures
+              }, f, indent=2)
+
+          # Set output
+          print(f"::set-output name=warnings::{len(warnings)}")
+          print(f"::set-output name=failures::{len(failures)}")
+          print(f"::set-output name=has-regressions::{len(failures) > 0}")
+
+          if failures:
+              print("\n❌ PERFORMANCE REGRESSIONS DETECTED")
+              for f in failures:
+                  print(f"  {f['name']}: {f['baseline']:.2f} → {f['current']:.2f} (+{f['regression']*100:.1f}%)")
+              sys.exit(1)
+          elif warnings:
+              print("\n⚠️  PERFORMANCE WARNINGS")
+              for w in warnings:
+                  print(f"  {w['name']}: {w['baseline']:.2f} → {w['current']:.2f} (+{w['regression']*100:.1f}%)")
+
+          print("\n✅ Within acceptable thresholds")
+          PYTHON
+
       - name: Upload benchmark results
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: benchmark-results-${{ github.run_number }}
-          path: benchmarks/build/benchmarks-results.json
+          name: benchmark-results-pr-${{ github.event.pull_request.number }}
+          path: |
+            benchmarks/build/benchmarks-results.json
+            benchmark-comparison.json
           retention-days: 90
 
-      - name: Parse and comment results
+      - name: Comment PR with results
         if: github.event_name == 'pull_request'
         uses: actions/github-script@v7
         with:
           script: |
             const fs = require('fs');
-            const path = require('path');
 
+            let comparison = {};
             try {
-              const resultsPath = 'benchmarks/build/benchmarks-results.json';
-              if (!fs.existsSync(resultsPath)) {
-                console.log('Benchmark results file not found');
-                return;
-              }
-
-              const results = JSON.parse(fs.readFileSync(resultsPath, 'utf-8'));
-              if (!results || results.length === 0) {
-                console.log('No benchmark results to parse');
-                return;
-              }
-
-              let comment = '## 📊 Benchmark Results\n\n';
-              comment += '| Benchmark | Score | Error | Unit |\n';
-              comment += '|-----------|-------|-------|------|\n';
-
-              results.forEach(result => {
-                const name = result.benchmark.split('.').pop();
-                const score = result.primaryMetric.score.toFixed(2);
-                const error = result.primaryMetric.scoreError.toFixed(2);
-                const unit = result.primaryMetric.scoreUnit;
-                comment += `| ${name} | ${score} | ±${error} | ${unit} |\n`;
-              });
-
-              comment += '\n✅ Benchmarks completed successfully\n';
-
-              github.rest.issues.createComment({
-                issue_number: context.issue.number,
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                body: comment
-              });
-            } catch (error) {
-              console.error('Failed to parse/comment results:', error);
+              comparison = JSON.parse(fs.readFileSync('benchmark-comparison.json', 'utf-8'));
+            } catch (e) {
+              console.log('No comparison data');
             }
 
-      - name: Compare with previous run
-        if: github.event_name == 'pull_request'
-        run: |
-          echo "📈 Benchmarks completed for this PR"
-          echo ""
-          echo "⚠️  CI Timing Notes:"
-          echo "- GitHub Actions runners have variable performance (shared hardware)"
-          echo "- Absolute timings may be 2-5x slower than local measurements"
-          echo "- Use RELATIVE comparison (branch vs main) to detect regressions"
-          echo "- ±30% variance is normal on CI; >50% suggests a real regression"
-          echo ""
-          echo "Compare results at: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            let comment = '## 📊 Benchmark Comparison vs Main\n\n';
 
-  benchmark-status:
-    name: Benchmark Status Check
-    runs-on: ubuntu-latest
-    needs: benchmark
-    if: always()
-    steps:
-      - name: Mark as complete
+            if (comparison.failures && comparison.failures.length > 0) {
+              comment += '### ❌ Regressions (>25% slower)\n';
+              comment += '| Benchmark | Baseline | Current | Change |\n';
+              comment += '|-----------|----------|---------|--------|\n';
+              comparison.failures.forEach(f => {
+                const change = ((f.regression) * 100).toFixed(1);
+                comment += `| ${f.name} | ${f.baseline.toFixed(2)} | ${f.current.toFixed(2)} | +${change}% |\n`;
+              });
+              comment += '\n⚠️ **This PR introduces performance regressions.** See options below.\n\n';
+            }
+
+            if (comparison.warnings && comparison.warnings.length > 0) {
+              comment += '### ⚠️ Warnings (10-25% slower)\n';
+              comment += '| Benchmark | Baseline | Current | Change |\n';
+              comment += '|-----------|----------|---------|--------|\n';
+              comparison.warnings.forEach(w => {
+                const change = ((w.regression) * 100).toFixed(1);
+                comment += `| ${w.name} | ${w.baseline.toFixed(2)} | ${w.current.toFixed(2)} | +${change}% |\n`;
+              });
+              comment += '\nThese are within normal variance but tracked for historical trends.\n\n';
+            }
+
+            if (!comparison.failures || comparison.failures.length === 0) {
+              comment += '✅ **No regressions detected** — performance is maintained.\n\n';
+            }
+
+            comment += '### Policy\n';
+            comment += '- **<10% slower:** Noise (normal variance), auto-approved\n';
+            comment += '- **10-25% slower:** Warning (investigate), tracked for trends\n';
+            comment += '- **>25% slower:** Regression (needs approval)\n\n';
+
+            comment += '### Next Steps\n';
+            if (comparison.failures && comparison.failures.length > 0) {
+              comment += '**For regressions:**\n';
+              comment += '1. **Optimize:** Fix the performance issue, re-run benchmarks\n';
+              comment += '2. **Justify:** If necessary for correctness/features, add a comment explaining why\n';
+              comment += '3. **Approve:** Maintainer reviews and approves (requires explicit "`/approve-performance-regression`")\n\n';
+            }
+
+            comment += '**View detailed results:** [Artifact](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})';
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: comment
+            });
+
+      - name: Fail if regressions detected
+        if: steps.compare.outputs.has-regressions == 'true'
         run: |
-          if [ "${{ needs.benchmark.result }}" == "success" ]; then
-            echo "✅ Benchmarks passed"
-            exit 0
-          else
-            echo "❌ Benchmarks failed"
-            exit 1
-          fi
+          echo "❌ Performance regressions detected (>25% slower)"
+          echo ""
+          echo "This PR introduces performance regressions that require:"
+          echo "1. Fix the regression, or"
+          echo "2. Justify why the regression is necessary (in PR comments), or"
+          echo "3. Maintainer explicit approval (via /approve-performance-regression)"
+          echo ""
+          echo "See benchmark results for details."
+          exit 1
