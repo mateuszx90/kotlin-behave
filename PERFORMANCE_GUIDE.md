@@ -4,16 +4,20 @@ This document covers performance characteristics of kotlin-behave, how to measur
 
 ## Quick Reference — Performance Targets
 
-| Operation | Target | Notes |
-|-----------|--------|-------|
-| Parse small feature (~10 lines) | <500µs | Fast path for CI |
-| Parse large feature (~100 lines) | <2ms | Acceptable for multi-feature suites |
-| Table access (single cell) | <100ns | In-memory lookup |
-| Table iteration (per row) | <1µs | Scales linearly |
-| Type validation | <100ns | Enum, duration, numeric |
-| Type conversion | <500ns | Parse and validate |
-| Feature registry lookup | <100ns | 1000+ features |
-| Step execution overhead | <1µs | Per-step invocation |
+**These targets are LOCAL MACHINE measurements.** CI measurements will be 2-5x slower due to shared hardware.
+
+| Operation | Local Target | CI Reality | Notes |
+|-----------|---|---|-------|
+| Parse small feature (~10 lines) | <500µs | <2.5ms | Fast path for CI |
+| Parse large feature (~100 lines) | <2ms | <10ms | Acceptable for multi-feature suites |
+| Table access (single cell) | <100ns | <500ns | In-memory lookup |
+| Table iteration (per row) | <1µs | <5µs | Scales linearly |
+| Type validation | <100ns | <500ns | Enum, duration, numeric |
+| Type conversion | <500ns | <2.5µs | Parse and validate |
+| Feature registry lookup | <100ns | <500ns | 1000+ features |
+| Step execution overhead | <1µs | <5µs | Per-step invocation |
+
+**CI Variance:** ±30% is normal. >50% variance suggests a real regression.
 
 ## Performance Benchmarks
 
@@ -215,32 +219,91 @@ Output shows allocation rate (MB/sec) and GC pauses.
 
 ### 5. Regression Testing
 
-Add benchmarks to CI to catch regressions early:
+#### CI Benchmarking Strategy
+
+Add benchmarks to CI to catch regressions early. **Important:** Don't compare CI timings to local timings—they're incompatible due to shared hardware variance.
 
 ```yaml
 # .github/workflows/benchmarks.yml
 - name: Run benchmarks
-  run: ../gradlew benchmarks:jmh
+  run: ../gradlew benchmarks:jmh \
+    -PjmhWarmupIterations=5 \
+    -PjmhIterations=10 \
+    -PjmhFork=2  # More forks + iterations to stabilize
 - name: Upload results
   uses: actions/upload-artifact@v4
   with:
-    name: benchmark-results
+    name: benchmark-results-${{ github.run_number }}
     path: benchmarks/build/benchmarks-results.json
 ```
 
-Track historical results to spot trends:
+#### CI Variance is Normal
+
+GitHub Actions runners are shared and variable. Expect results like:
+
+```
+Benchmark                Local       CI       Ratio
+parseSmallFeature        123µs/op   487µs/op   3.96x slower (normal!)
+parseMediumFeature       523µs/op  2187µs/op   4.18x slower (normal!)
+parseSmallFeature (run2)  120µs/op   512µs/op   4.27x slower (±30% variance)
+```
+
+CI runs are slower due to:
+- Shared CPU (variable load from other jobs)
+- Different memory bandwidth
+- No CPU frequency scaling control
+- Potential VM overhead
+
+**Never use absolute CI timings as a baseline.**
+
+#### Detecting Real Regressions
+
+Compare branch vs main **on the same CI machine** (not vs local):
 
 ```bash
-# Compare main vs branch
+# Get main branch baseline
 git checkout main
-../gradlew benchmarks:jmh -Poutput=main.json
+../gradlew benchmarks:jmh > main.txt
 
+# Switch to feature branch
 git checkout my-branch
-../gradlew benchmarks:jmh -Poutput=branch.json
+../gradlew benchmarks:jmh > branch.txt
 
-# Diff results
-jmh-visualizer main.json branch.json
+# Calculate RELATIVE slowdown
+awk -F'[±/]' 'NR==FNR {
+  main[$1] = $2; next
+} {
+  if (main[$1] > 0) {
+    pct = (($2/main[$1])-1)*100
+    status = (pct > 50 ? "⚠️  SLOW" : (pct > 15 ? "?" : "✓"))
+    printf "%s: %+.0f%% %s\n", $1, pct, status
+  }
+}' main.txt branch.txt
 ```
+
+**Regression thresholds:**
+- <15% slower: Noise (normal CI variance)
+- 15-50% slower: Investigate (could be legit or variance collision)
+- >50% slower: Likely real regression (fix or justify in PR)
+
+#### Historical Tracking
+
+Store CI results as artifacts for long-term trends:
+
+```bash
+# Download all past benchmark runs
+gh run download-all -p benchmark-results-*.json
+
+# Parse and aggregate trends
+for f in benchmark-results-*.json; do
+  echo "Run: $f"
+  jq '.[] | "\(.benchmark): \(.primaryMetric.score)"' "$f"
+done > trend.csv
+```
+
+Plot trends to spot:
+- Sudden jumps → regression commit
+- Gradual drift → accumulated changes
 
 ## Common Pitfalls
 
@@ -290,19 +353,27 @@ Run with GC profiler to identify GC pauses:
 ../gradlew jmh -PjmhProfiler="gc"
 ```
 
-### Pitfall 4: Comparing Across Machines
+### Pitfall 4: Cross-Machine Comparisons
 
-Benchmark results are specific to CPU, RAM, and JVM version. **Never compare macOS vs Linux results as evidence of regression** — use the same machine:
+Benchmark results are specific to CPU, RAM, and JVM version. **Never compare results across different machines:**
 
 ```bash
-# Good: Track regression on CI machine
+# Bad: "My laptop got 123µs, CI got 487µs, so we have a regression!"
+# These machines are incompatible; 4x difference is expected variance
+
+# Good: Track RELATIVE regression on the same machine
 git checkout main && ../gradlew jmh > main.txt
 git checkout branch && ../gradlew jmh > branch.txt
-# Compare main.txt vs branch.txt (same hardware)
+# Compare main.txt vs branch.txt—same hardware, comparable
 
-# Bad: Compare laptop vs CI server
-# Results are not comparable
+# Also bad: Compare local laptop vs CI as absolute baseline
+# Instead: Use CI vs CI (branch vs main on same shared runner)
 ```
+
+**Local vs CI:**
+- Local: 123µs (dedicated CPU, cold cache, JIT'd)
+- CI: 487µs (shared runners, warm cache, variable load)
+- Not comparable — only compare same machine to itself
 
 ## Real-World Performance
 

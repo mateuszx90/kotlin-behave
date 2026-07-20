@@ -45,7 +45,10 @@ jobs:
         run: |
           ../gradlew jmh \
             --no-daemon \
-            -Pkotlin.explicitApiMode=error
+            -Pkotlin.explicitApiMode=error \
+            -PjmhWarmupIterations=5 \
+            -PjmhIterations=10 \
+            -PjmhFork=2
 
       - name: Upload benchmark results
         uses: actions/upload-artifact@v4
@@ -104,6 +107,13 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           echo "📈 Benchmarks completed for this PR"
+          echo ""
+          echo "⚠️  CI Timing Notes:"
+          echo "- GitHub Actions runners have variable performance (shared hardware)"
+          echo "- Absolute timings may be 2-5x slower than local measurements"
+          echo "- Use RELATIVE comparison (branch vs main) to detect regressions"
+          echo "- ±30% variance is normal on CI; >50% suggests a real regression"
+          echo ""
           echo "Compare results at: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
 
   benchmark-status:
