@@ -195,6 +195,8 @@ there is no failing coverage threshold.
 | [Performance Policy](PERFORMANCE_POLICY.md) | Regression thresholds, justification workflow, approval process |
 | [Performance Guide](PERFORMANCE_GUIDE.md) | Benchmarking, profiling, optimization strategies, regression testing |
 | [Benchmarks](benchmarks/README.md) | JMH benchmarks for parsing, tables, type validation, registry, execution |
+| [Type-Safe Tables (Proposal)](TYPE_SAFE_TABLES_PROPOSAL.md) | Optional auto-generated table builders, fluent API, type validation |
+| [Type-Safe Tables (Setup)](TYPE_SAFE_TABLES_SETUP.md) | Configuration, migration path, multi-language support |
 | [Examples](examples/README.md) | 19 runnable examples covering every feature |
 
 ## Examples

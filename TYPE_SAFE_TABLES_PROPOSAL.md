@@ -2,6 +2,8 @@
 
 Current Gherkin tables are **stringly typed**. This proposal adds **type-safe builders** for programmatic table construction.
 
+> **Ready to enable?** See [TYPE_SAFE_TABLES_SETUP.md](TYPE_SAFE_TABLES_SETUP.md) for configuration, migration path, and examples.
+
 ## Problem: Current Approach (Stringly Typed)
 
 ### 1. Feature Files (Always Strings)
