@@ -12,13 +12,29 @@ import kotlin.reflect.KClass
  *                     instance and a Kotest `FreeSpec` test class. Set to false when you
  *                     need custom wiring (e.g. `parameterType()` registration, hooks, or
  *                     tag filtering).
+ * @param typeTableGeneration When true, KSP auto-generates TypedTable classes for this
+ *                           feature's data tables. When false, tables use generic GherkinTable.
+ *                           When USE_GLOBAL (-1, default), uses the project-wide setting
+ *                           from `build.gradle.kts` (behave.typeTableGeneration).
+ * @param typeTableValidateUnknownColumns When true, rejects data tables with columns not
+ *                                       in the TypedTable schema. When false, allows extra
+ *                                       columns (ignored). When USE_GLOBAL (-1, default),
+ *                                       uses the project-wide setting.
  */
 @Target(AnnotationTarget.CLASS)
 @Retention(AnnotationRetention.SOURCE)
 public annotation class BehaveFeature(
     val path: String,
     val generateTest: Boolean = true,
+    val typeTableGeneration: Int = USE_GLOBAL,
+    val typeTableValidateUnknownColumns: Int = USE_GLOBAL,
 )
+
+/**
+ * Sentinel value for "use global project setting" in @BehaveFeature.
+ * When a flag is set to this value, KSP uses the corresponding `build.gradle.kts` setting.
+ */
+public const val USE_GLOBAL: Int = -1
 
 /**
  * Re-runs a failing scenario up to [times] additional attempts before reporting it as failed.
