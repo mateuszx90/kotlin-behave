@@ -18,12 +18,14 @@ import kotlin.reflect.KClass
  * // Parse from Gherkin table
  * val users = UserTable.fromGherkin(gherkinTable)
  * for (row in users.rows) {
- *     println("${row.name}, age ${row.age}, role ${row.role}")
+ *     println("${row["name"]}, age ${row["age"]}, role ${row["role"]}")
  * }
  * ```
  */
 public abstract class TypedTable {
-    public abstract val rows: List<TypedTableRow>
+    protected var _rows: List<TypedTableRow> = emptyList()
+
+    public open val rows: List<TypedTableRow> get() = _rows
 
     /**
      * Convert from GherkinTable with validation.
@@ -44,14 +46,15 @@ public abstract class TypedTable {
             strictValidation: Boolean,
         ): T {
             val instance = schemaClass.constructors.first().call()
-            return instance.parseGherkin(table, strictValidation) as T
+            instance.parseGherkin(table, strictValidation)
+            return instance
         }
     }
 
     /**
      * Parse Gherkin table into this schema (internal API).
      */
-    internal fun parseGherkin(
+    public fun parseGherkin(
         table: GherkinTable,
         strictValidation: Boolean = true,
     ): TypedTable {
@@ -73,13 +76,13 @@ public abstract class TypedTable {
             }
         }
 
-        val typedRows = table.rows.mapIndexed { rowIdx, row ->
-            parseRow(row, rowIdx, schema, table.headers)
+        val typedRows = mutableListOf<TypedTableRow>()
+        for ((rowIdx, row) in table.rows.withIndex()) {
+            typedRows.add(parseRow(row, rowIdx, schema, table.headers))
         }
 
-        return this.apply {
-            (this as? MutableTypedTable)?.setRows(typedRows)
-        }
+        _rows = typedRows
+        return this
     }
 
     protected open fun getSchemaColumns(): List<TypedColumnDefinition<*>> = emptyList()
@@ -115,19 +118,12 @@ public abstract class TypedTable {
      * Convert to GherkinTable for compatibility.
      */
     public fun toGherkin(): GherkinTable {
-        val headers = getSchemaColumns().map { it.name }
-        val rows = rows.map { row ->
-            headers.map { header -> row[header]?.toString() ?: "" }
+        val schemaHeaders = getSchemaColumns().map { it.name }
+        val convertedRows = _rows.map { row ->
+            schemaHeaders.map { header -> row[header]?.toString() ?: "" }
         }
-        return GherkinTable(headers, rows)
+        return GherkinTable(schemaHeaders, convertedRows)
     }
-}
-
-/**
- * Mutable variant for schema definition (internal).
- */
-internal interface MutableTypedTable {
-    fun setRows(rows: List<TypedTableRow>)
 }
 
 /**
@@ -135,10 +131,6 @@ internal interface MutableTypedTable {
  */
 public interface TypedTableRow {
     public operator fun get(fieldName: String): Any?
-
-    @Suppress("UNCHECKED_CAST")
-    public inline operator fun <reified T> get(fieldName: String): T? =
-        get(fieldName) as? T
 }
 
 /**

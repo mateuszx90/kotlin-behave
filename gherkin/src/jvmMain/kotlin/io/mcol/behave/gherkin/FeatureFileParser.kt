@@ -315,5 +315,5 @@ public object FeatureFileParser {
     }
 
     // Delegates to the shared :gherkin tokenizer so the KSP and runtime parsers split rows identically.
-    private fun parseTableRow(line: String): List<String> = GherkinTable.splitRow(line)
+    private fun parseTableRow(line: String): List<String> = GherkinTableSplitter.splitRow(line)
 }

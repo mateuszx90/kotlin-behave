@@ -1,10 +1,18 @@
 package io.mcol.behave.gherkin
 
 /**
+ * Parsed Gherkin data table with headers and rows.
+ */
+public data class GherkinTable(
+    val headers: List<String>,
+    val rows: List<List<String>>,
+)
+
+/**
  * Shared Gherkin table-row tokenizer, used by both the runtime parser (:core) and the KSP
  * processor (:ksp) so they split rows identically. Single source of truth.
  */
-public object GherkinTable {
+public object GherkinTableSplitter {
     /**
      * Split a `| a | b |` row into trimmed cells. Border pipes are stripped first, so empty cells
      * (`| a |  | c |`) are PRESERVED — dropping them would misalign columns with the header.
