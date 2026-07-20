@@ -6,6 +6,7 @@ include(":annotations")
 include(":ksp")
 include(":gradle-plugin")
 include(":examples")
+include(":benchmarks")
 
 dependencyResolutionManagement {
     repositories {
