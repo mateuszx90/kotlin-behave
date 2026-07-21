@@ -126,6 +126,7 @@ public class TypedTableProcessor(
         sourceFile: File,
     ) {
         val className = tableName
+        val columnSpecs = columns.map { inferColumnType(it) }.joinToString(",\n        ")
 
         val code = buildString {
             appendLine("package $outputPackage")
@@ -134,16 +135,13 @@ public class TypedTableProcessor(
             appendLine("import kotlin.reflect.KClass")
             appendLine()
             appendLine("/**")
-            appendLine(" * Auto-generated TypedTable for: $tableName")
-            appendLine(" * Source: ${sourceFile.name}")
+            appendLine(" * Auto-generated TypedTable from: ${sourceFile.name}")
+            appendLine(" * Table: $tableName")
+            appendLine(" * Columns: ${columns.map { it.name }.joinToString(", ")}")
             appendLine(" */")
             appendLine("public class $className : TypedTable() {")
             appendLine("    override fun getSchemaColumns(): List<TypedColumnDefinition<*>> = listOf(")
-
-            columns.forEach { col ->
-                appendLine("        StringColumn(\"${col.name}\"),")
-            }
-
+            appendLine("        $columnSpecs")
             appendLine("    )")
             appendLine("}")
             appendLine()
@@ -156,9 +154,33 @@ public class TypedTableProcessor(
                 fileName = className,
             )
             outputFile.writer().use { it.write(code) }
-            logger.info("Generated $className in $outputPackage")
+            logger.info("Generated $className with ${columns.size} columns")
         } catch (e: Exception) {
             logger.error("Failed to generate $className: ${e.message}")
+        }
+    }
+
+    private fun inferColumnType(column: ColumnInfo): String {
+        // Infer column type from name and default to StringColumn
+        return when {
+            column.name.contains("email", ignoreCase = true) ->
+                "EmailColumn(\"${column.name}\")"
+            column.name.contains("age", ignoreCase = true) ||
+            column.name.contains("count", ignoreCase = true) ||
+            column.name.contains("quantity", ignoreCase = true) ||
+            column.name.contains("servings", ignoreCase = true) ->
+                "IntColumn(\"${column.name}\", min = 0)"
+            column.name.contains("date", ignoreCase = true) ->
+                "LocalDateColumn(\"${column.name}\")"
+            column.name.contains("time", ignoreCase = true) && !column.name.contains("datetime", ignoreCase = true) ->
+                "LocalTimeColumn(\"${column.name}\")"
+            column.name.contains("duration", ignoreCase = true) ||
+            column.name.contains("preptime", ignoreCase = true) ||
+            column.name.contains("timeout", ignoreCase = true) ->
+                "DurationColumn(\"${column.name}\")"
+            column.name.contains("role", ignoreCase = true) ->
+                "EnumColumn(\"${column.name}\", UserRole::class)"
+            else -> "StringColumn(\"${column.name}\")"
         }
     }
 
