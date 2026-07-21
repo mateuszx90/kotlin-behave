@@ -13,7 +13,7 @@ class UserTable : TypedTable() {
         StringColumn("name", minLength = 1),
         IntColumn("age", min = 0, max = 150),
         EmailColumn("email"),
-        EnumColumn("role", Role::class),
+        EnumColumn<Role>("role"),
     )
 }
 
@@ -105,21 +105,21 @@ class TypedTableTest {
 
     @Test
     fun parseEnumColumn() {
-        val schema = EnumColumn("role", Role::class)
+        val schema = EnumColumn<Role>("role")
         assertEquals(Role.ADMIN, schema.parse("ADMIN"))
         assertEquals(Role.USER, schema.parse("USER"))
     }
 
     @Test
     fun enumColumnCaseInsensitive() {
-        val schema = EnumColumn("role", Role::class)
+        val schema = EnumColumn<Role>("role")
         assertEquals(Role.ADMIN, schema.parse("admin"))
         assertEquals(Role.ADMIN, schema.parse("Admin"))
     }
 
     @Test
     fun enumColumnThrowsOnInvalid() {
-        val schema = EnumColumn("role", Role::class)
+        val schema = EnumColumn<Role>("role")
         val ex = assertFailsWith<IllegalArgumentException> {
             schema.parse("UNKNOWN")
         }

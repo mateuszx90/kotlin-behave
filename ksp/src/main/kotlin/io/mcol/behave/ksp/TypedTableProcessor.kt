@@ -5,6 +5,8 @@ import com.google.devtools.ksp.processing.Dependencies
 import com.google.devtools.ksp.processing.KSPLogger
 import com.google.devtools.ksp.processing.Resolver
 import com.google.devtools.ksp.processing.SymbolProcessor
+import com.google.devtools.ksp.processing.SymbolProcessorEnvironment
+import com.google.devtools.ksp.processing.SymbolProcessorProvider
 import com.google.devtools.ksp.symbol.KSAnnotated
 import io.mcol.behave.gherkin.FeatureFileParser
 import java.io.File
@@ -132,7 +134,6 @@ public class TypedTableProcessor(
             appendLine("package $outputPackage")
             appendLine()
             appendLine("import io.mcol.behave.gherkin.*")
-            appendLine("import kotlin.reflect.KClass")
             appendLine()
             appendLine("/**")
             appendLine(" * Auto-generated TypedTable from: ${sourceFile.name}")
@@ -166,20 +167,22 @@ public class TypedTableProcessor(
             column.name.contains("email", ignoreCase = true) ->
                 "EmailColumn(\"${column.name}\")"
             column.name.contains("age", ignoreCase = true) ||
-            column.name.contains("count", ignoreCase = true) ||
-            column.name.contains("quantity", ignoreCase = true) ||
-            column.name.contains("servings", ignoreCase = true) ->
+                column.name.contains("count", ignoreCase = true) ||
+                column.name.contains("quantity", ignoreCase = true) ||
+                column.name.contains("servings", ignoreCase = true) ->
                 "IntColumn(\"${column.name}\", min = 0)"
             column.name.contains("date", ignoreCase = true) ->
                 "LocalDateColumn(\"${column.name}\")"
             column.name.contains("time", ignoreCase = true) && !column.name.contains("datetime", ignoreCase = true) ->
                 "LocalTimeColumn(\"${column.name}\")"
             column.name.contains("duration", ignoreCase = true) ||
-            column.name.contains("preptime", ignoreCase = true) ||
-            column.name.contains("timeout", ignoreCase = true) ->
+                column.name.contains("preptime", ignoreCase = true) ||
+                column.name.contains("timeout", ignoreCase = true) ->
                 "DurationColumn(\"${column.name}\")"
-            column.name.contains("role", ignoreCase = true) ->
-                "EnumColumn(\"${column.name}\", UserRole::class)"
+            // NOTE: enum columns are intentionally emitted as StringColumn. The feature file
+            // gives no way to know which Kotlin enum a column maps to, and emitting
+            // EnumColumn("role", SomeEnum::class) would reference a type that does not exist in
+            // the generated package. Override getSchemaColumns() by hand for enum-typed columns.
             else -> "StringColumn(\"${column.name}\")"
         }
     }
@@ -194,6 +197,10 @@ public class TypedTableProcessor(
 /**
  * Provider for TypedTableProcessor.
  */
-public class TypedTableProcessorProvider : com.google.devtools.ksp.processing.SymbolProcessorProvider {
-    override fun create(environment: com.google.devtools.ksp.processing.SymbolProcessorEnvironment): SymbolProcessor = TypedTableProcessor(environment.codeGenerator, environment.logger, environment.options)
+public class TypedTableProcessorProvider : SymbolProcessorProvider {
+    override fun create(environment: SymbolProcessorEnvironment): SymbolProcessor = TypedTableProcessor(
+        environment.codeGenerator,
+        environment.logger,
+        environment.options,
+    )
 }

@@ -1,6 +1,5 @@
 package io.mcol.behave.gherkin
 
-import kotlin.reflect.KClass
 import kotlin.time.Duration
 
 /**
@@ -102,7 +101,9 @@ public class LongColumn(
  */
 public class DoubleColumn(
     name: String,
-    min: Double = Double.MIN_VALUE,
+    // -Double.MAX_VALUE is the most-negative finite Double; Double.MIN_VALUE is the smallest
+    // *positive* value (~4.9E-324), which would reject every negative number by default.
+    min: Double = -Double.MAX_VALUE,
     max: Double = Double.MAX_VALUE,
     nullable: Boolean = false,
 ) : TypedColumnDefinition<Double>(name, nullable) {
@@ -153,28 +154,29 @@ public class BooleanColumn(
 
 /**
  * Enum column with case-insensitive matching.
+ *
+ * Construct with the reified factory so the entries resolve without reflection on every
+ * Kotlin target (JVM, JS, Native):
+ * ```kotlin
+ * EnumColumn<Role>("role")
+ * ```
  */
 public class EnumColumn<T : Enum<T>>(
     name: String,
-    private val enumClass: KClass<T>,
+    private val entries: List<T>,
+    private val typeName: String = "enum",
     nullable: Boolean = false,
 ) : TypedColumnDefinition<T>(name, nullable) {
-    private val constants = enumClass.java.enumConstants ?: emptyArray()
-
     override fun parse(value: String): T? {
         if (value.isEmpty()) return if (nullable) null else throw IllegalArgumentException("Required")
 
-        // Try exact match first
-        val constant = constants.find { it.name == value }
-        if (constant != null) return constant
-
-        // Try case-insensitive match
-        val caseless = constants.find { it.name.equals(value, ignoreCase = true) }
-        if (caseless != null) return caseless
+        // Try exact match first, then case-insensitive.
+        entries.find { it.name == value }?.let { return it }
+        entries.find { it.name.equals(value, ignoreCase = true) }?.let { return it }
 
         throw IllegalArgumentException(
-            "'$value' is not a valid ${enumClass.simpleName}. " +
-                "Expected one of: ${constants.joinToString(", ") { it.name }}",
+            "'$value' is not a valid $typeName. " +
+                "Expected one of: ${entries.joinToString(", ") { it.name }}",
         )
     }
 
@@ -183,6 +185,15 @@ public class EnumColumn<T : Enum<T>>(
         return null
     }
 }
+
+/**
+ * Creates an [EnumColumn] for enum [T], resolving its entries at compile time.
+ * Multiplatform-safe: no runtime reflection, so it works on JS and Native as well as JVM.
+ */
+public inline fun <reified T : Enum<T>> EnumColumn(
+    name: String,
+    nullable: Boolean = false,
+): EnumColumn<T> = EnumColumn(name, enumValues<T>().asList(), T::class.simpleName ?: "enum", nullable)
 
 /**
  * Duration column parsing "30m", "1h30m45s", "PT30M", etc.
@@ -253,43 +264,10 @@ public class StringListColumn(
 }
 
 /**
- * Column builder DSL.
- */
-public fun TypedTable.string(
-    minLength: Int = 0,
-    maxLength: Int = Int.MAX_VALUE,
-): StringColumn = StringColumn("", minLength, maxLength)
-
-public fun TypedTable.int(
-    min: Int = Int.MIN_VALUE,
-    max: Int = Int.MAX_VALUE,
-): IntColumn = IntColumn("", min, max)
-
-public fun TypedTable.long(
-    min: Long = Long.MIN_VALUE,
-    max: Long = Long.MAX_VALUE,
-): LongColumn = LongColumn("", min, max)
-
-public fun TypedTable.double(
-    min: Double = Double.MIN_VALUE,
-    max: Double = Double.MAX_VALUE,
-): DoubleColumn = DoubleColumn("", min, max)
-
-public fun TypedTable.boolean(): BooleanColumn = BooleanColumn("")
-
-public inline fun <reified T : Enum<T>> TypedTable.enum(): EnumColumn<T> = EnumColumn("", T::class)
-
-public fun TypedTable.duration(): DurationColumn = DurationColumn("")
-
-public fun TypedTable.email(): EmailColumn = EmailColumn("")
-
-public fun TypedTable.stringList(delimiter: String = ","): StringListColumn = StringListColumn("", delimiter)
-
-/**
  * Custom converter for date/time types. Subclass to provide custom parsing logic.
  */
 public interface ColumnConverter<T> {
-    fun parse(value: String): T?
+    public fun parse(value: String): T?
 }
 
 /**
@@ -403,12 +381,3 @@ public class ZonedDateTimeColumn(
         return null
     }
 }
-
-/**
- * Extension functions for date/time column builders.
- */
-public fun TypedTable.localDate(format: String = "yyyy-MM-dd", converter: ColumnConverter<String>? = null): LocalDateColumn = LocalDateColumn("", format, converter = converter)
-
-public fun TypedTable.localTime(format: String = "HH:mm:ss", converter: ColumnConverter<String>? = null): LocalTimeColumn = LocalTimeColumn("", format, converter = converter)
-
-public fun TypedTable.zonedDateTime(format: String = "ISO 8601", converter: ColumnConverter<String>? = null): ZonedDateTimeColumn = ZonedDateTimeColumn("", format, converter = converter)

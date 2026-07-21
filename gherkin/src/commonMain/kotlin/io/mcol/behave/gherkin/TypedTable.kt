@@ -11,7 +11,7 @@ package io.mcol.behave.gherkin
  *     override fun getSchemaColumns() = listOf(
  *         StringColumn("name"),
  *         IntColumn("age", min = 18, max = 150),
- *         EnumColumn("role", Role::class),
+ *         EnumColumn<Role>("role"),
  *     )
  * }
  *
@@ -105,12 +105,6 @@ public abstract class TypedTable {
             schemaHeaders.map { header -> row[header]?.toString() ?: "" }
         }
         return GherkinTable(schemaHeaders, convertedRows)
-    }
-
-    public companion object {
-        public inline fun <reified T : TypedTable> create(table: GherkinTable): T = T::class.constructors.first().call().parseGherkin(table) as T
-
-        public inline fun <reified T : TypedTable> create(table: GherkinTable, strictValidation: Boolean): T = T::class.constructors.first().call().parseGherkin(table, strictValidation) as T
     }
 }
 

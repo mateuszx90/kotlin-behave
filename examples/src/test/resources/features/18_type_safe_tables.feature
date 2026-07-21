@@ -4,7 +4,7 @@
 Feature: Type-safe data tables with validation
 
   Scenario: Register users with validation
-    Given the following users:
+    Given the following registered users:
       | name  | age | email              | role  |
       | Alice | 30  | alice@example.com  | ADMIN |
       | Bob   | 25  | bob@example.com    | USER  |
