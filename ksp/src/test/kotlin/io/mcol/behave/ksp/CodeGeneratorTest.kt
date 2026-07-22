@@ -166,6 +166,53 @@ class CodeGeneratorTest {
     }
 
     @Test
+    fun `embeds and self-registers feature text into FeatureRegistry when featureText is set`() {
+        val iface =
+            CodeGenerator.GeneratedInterface(
+                packageName = "com.example",
+                interfaceName = "LoginStepsSpec",
+                implementingClassName = "LoginSteps",
+                featurePath = "features/login.feature",
+                featureText = "Feature: Login\n  Scenario: \"quote\" and \$var\n    Given x",
+                generateTest = true,
+                hasScenarioRunner = false,
+                hasBeforeScenario = false,
+                hasAfterScenario = false,
+                steps = emptyList(),
+                rowClasses = emptyList(),
+            )
+        val source = CodeGenerator.render(iface)
+        // Registration is emitted inside the FreeSpec, before gherkin(...), so the feature loads on
+        // platforms without runtime resource IO (browser JS, wasmJs, native sandbox).
+        assertTrue(source.contains("""io.mcol.behave.runner.FeatureRegistry.register("features/login.feature", """"))
+        val registerIdx = source.indexOf("FeatureRegistry.register")
+        val gherkinIdx = source.indexOf("gherkin(\"features/login.feature\"")
+        assertTrue(registerIdx in 0 until gherkinIdx, "register must be emitted before gherkin()")
+        // Special characters in the feature text are escaped into a valid Kotlin string literal.
+        assertTrue(source.contains("""\"quote\""""))
+        assertTrue(source.contains("""\${'$'}var"""))
+        assertTrue(source.contains("""\n"""))
+    }
+
+    @Test
+    fun `omits feature registration when featureText is empty`() {
+        val iface =
+            CodeGenerator.GeneratedInterface(
+                packageName = "com.example",
+                interfaceName = "LoginStepsSpec",
+                implementingClassName = "LoginSteps",
+                featurePath = "features/login.feature",
+                generateTest = true,
+                hasScenarioRunner = false,
+                hasBeforeScenario = false,
+                hasAfterScenario = false,
+                steps = emptyList(),
+                rowClasses = emptyList(),
+            )
+        assertFalse(CodeGenerator.render(iface).contains("FeatureRegistry.register"))
+    }
+
+    @Test
     fun `renders per-scenario runner when hasScenarioRunner is true`() {
         val iface =
             CodeGenerator.GeneratedInterface(

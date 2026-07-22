@@ -64,6 +64,12 @@ internal object CodeGenerator {
         val interfaceName: String, // e.g. "LoginStepsSpec"
         val implementingClassName: String, // e.g. "LoginSteps"
         val featurePath: String, // e.g. "features/login.feature"
+        // Raw .feature text, embedded into the generated test so it self-registers into
+        // FeatureRegistry at spec construction. This lets the generated *GherkinTest load its
+        // feature on every platform — including browser JS and wasmJs, which have no filesystem
+        // resource access — with no GeneratedFeatures/install() boilerplate. Empty string disables
+        // embedding (falls back to runtime readResource).
+        val featureText: String = "",
         val generateTest: Boolean, // when false, skip val + test class generation
         val retries: Int = 0, // @Retry(times): extra attempts for a failing scenario; 0 disables
         val hasScenarioRunner: Boolean, // when true, generate per-scenario runner variant
@@ -228,6 +234,13 @@ internal object CodeGenerator {
         val escapedPath = iface.featurePath.replace("\"", "\\\"")
         val retriesArg = if (iface.retries > 0) ", retries = ${iface.retries}" else ""
         out.appendLine("class $testClassName : FreeSpec({")
+        // Embed the .feature text and register it before the scenarios load, so the spec finds its
+        // feature via FeatureRegistry on platforms without runtime resource IO (browser JS, wasmJs).
+        if (iface.featureText.isNotEmpty()) {
+            out.appendLine(
+                "    io.mcol.behave.runner.FeatureRegistry.register(\"$escapedPath\", ${embedStringLiteral(iface.featureText)})",
+            )
+        }
         if (iface.hasScenarioRunner) {
             out.appendLine("    gherkin(\"$escapedPath\", $stepsVarName$retriesArg) { ctx, run ->")
             out.appendLine("        (ctx as ScenarioRunner).runScenario(ctx, run)")
@@ -237,6 +250,22 @@ internal object CodeGenerator {
         }
         out.appendLine("})")
         return out.toString()
+    }
+
+    /**
+     * Render [value] as a double-quoted Kotlin string literal, escaping the characters that would
+     * otherwise break the literal or be re-interpreted (backslash, quote, `$`, and CR/LF/tab). Used
+     * to embed raw .feature text into the generated test.
+     */
+    private fun embedStringLiteral(value: String): String {
+        val escaped = value
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\$", "\\\$")
+            .replace("\r", "\\r")
+            .replace("\n", "\\n")
+            .replace("\t", "\\t")
+        return "\"$escaped\""
     }
 
     private fun consumedConverterIndices(step: GeneratedStep): Set<Int> {

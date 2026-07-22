@@ -373,7 +373,8 @@ internal class BehaveProcessor(
         val typeConversions = resolveTypeConversions(classDecl)
 
         // Parse feature file
-        val parsed = FeatureFileParser.parse(featureFile.readText())
+        val featureText = featureFile.readText()
+        val parsed = FeatureFileParser.parse(featureText)
         for (error in parsed.errors) {
             logger.error("${featureFile.toURI()}:${error.line}: ${error.message}", classDecl)
         }
@@ -434,6 +435,7 @@ internal class BehaveProcessor(
             interfaceName = interfaceName,
             implementingClassName = className,
             featurePath = featurePath,
+            featureText = featureText,
             generateTest = generateTest,
             retries = retries,
             hasScenarioRunner = hasScenarioRunner,
