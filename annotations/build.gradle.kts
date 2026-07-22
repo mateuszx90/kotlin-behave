@@ -11,6 +11,10 @@ kotlin {
     js {
         nodejs()
     }
+    @OptIn(org.jetbrains.kotlin.gradle.ExperimentalWasmDsl::class)
+    wasmJs {
+        nodejs()
+    }
     iosX64()
     iosArm64()
     iosSimulatorArm64()
