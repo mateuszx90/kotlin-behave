@@ -29,6 +29,9 @@ private data class MixinMethodKey(val name: String, val paramTypes: List<String>
 
 private data class MixinInfo(val qualifiedName: String, val simpleName: String)
 
+/** Matches KSP's rendering of an unresolved type, e.g. `<ERROR TYPE: FooRow>`, capturing `FooRow`. */
+private val ERROR_TYPE_REGEX = Regex("""<ERROR TYPE:\s*([^>]+)>""")
+
 private data class TypeConverterInfo(
     val functionName: String, // simple name
     val qualifiedName: String, // fully qualified name
@@ -274,17 +277,37 @@ internal class BehaveProcessor(
         return registry
     }
 
-    /** Reduce KSP type names to the same form `CodeGenerator` uses on the generated side. */
+    /**
+     * Reduce KSP type names to the same form `CodeGenerator` uses on the generated side.
+     *
+     * The generated side emits SIMPLE names for both the base type and every type argument
+     * (e.g. `List<CalculatorGraphicRepresentationIsRow>`), so this must too — using the
+     * declaration's simple name collapses `kotlin.collections.List` → `List` and
+     * `io.mcol.foo.XxxRow` → `XxxRow` identically. Anything else leaves data-table steps
+     * (`List<GeneratedRow>`) unmatched, and the spec redeclares a method the mixin provides.
+     */
     private fun canonicalTypeName(type: KSType): String {
-        val raw = type.declaration.qualifiedName?.asString()
-            ?: type.declaration.simpleName.asString()
-        val stripped = raw.removePrefix("kotlin.").removePrefix("kotlin.collections.")
-        val baseShort = if (stripped.startsWith("kotlin.")) stripped.substringAfterLast('.') else stripped
+        val baseShort = simpleDeclName(type)
         if (type.arguments.isEmpty()) return baseShort
         val args = type.arguments.joinToString(", ") {
             it.type?.resolve()?.let { t -> canonicalTypeName(t) } ?: "*"
         }
         return "$baseShort<$args>"
+    }
+
+    /**
+     * Simple name of a resolved type's declaration, recovering the written name for error types.
+     *
+     * A data-table row class (`List<XxxRow>`) is generated in a LATER KSP round, so a
+     * `@StepsMixin` parameter that references it resolves to an error type in this round.
+     * KSP renders that as `<ERROR TYPE: XxxRow>`; we unwrap it back to `XxxRow` so the mixin
+     * key matches the generated step's `List<XxxRow>` signature instead of leaking the error
+     * marker (which would make the spec redeclare a step the mixin already provides).
+     */
+    private fun simpleDeclName(type: KSType): String {
+        val name = type.declaration.simpleName.asString()
+        return ERROR_TYPE_REGEX.matchEntire(name)?.groupValues?.get(1)?.trim()?.substringAfterLast('.')
+            ?: name
     }
 
     private fun canonicalGeneratedParamType(typeName: String): String = typeName.removePrefix("kotlin.").removePrefix("kotlin.collections.")
