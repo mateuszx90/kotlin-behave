@@ -4,7 +4,18 @@ plugins {
 }
 
 group = "io.mcol.kotlin-behave"
-version = "0.1.0"
+version = "0.1.0-SNAPSHOT"
+
+// Plain-JVM module: unlike the KMP modules (which auto-create publications) this needs an
+// explicit one so `io.mcol.kotlin-behave:ksp` is publishable (e.g. to mavenLocal). The
+// behave.publish convention supplies the repositories, POM metadata and signing.
+publishing {
+    publications {
+        create<MavenPublication>("maven") {
+            from(components["java"])
+        }
+    }
+}
 
 dependencies {
     implementation(project(":gherkin"))

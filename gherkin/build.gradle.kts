@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "io.mcol.kotlin-behave"
-version = "0.1.0"
+version = "0.1.0-SNAPSHOT"
 
 // Platform-neutral Gherkin semantics shared across ALL consumers: the runtime parser (:core),
 // the KSP processor (:ksp) and the IntelliJ plugin. Pure Kotlin — NO KSP and NO IntelliJ

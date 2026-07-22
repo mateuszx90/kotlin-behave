@@ -61,6 +61,9 @@ signing {
     val signingPassword = System.getenv("SIGNING_PASSWORD") ?: ""
     val signingSecretKeyRingFile = System.getenv("SIGNING_SECRET_KEY_RING_FILE") ?: ""
 
+    // Only require (and perform) signing when a key is configured — releases sign, while local
+    // builds like `publishToMavenLocal` publish unsigned instead of failing on a missing key.
+    isRequired = signingKeyId.isNotEmpty()
     if (signingKeyId.isNotEmpty()) {
         useInMemoryPgpKeys(signingKeyId, signingSecretKeyRingFile, signingPassword)
     }

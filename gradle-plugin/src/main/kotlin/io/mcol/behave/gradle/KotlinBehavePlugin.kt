@@ -4,13 +4,16 @@ import com.google.devtools.ksp.gradle.KspExtension
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.tasks.testing.Test
+import org.jetbrains.kotlin.gradle.plugin.getKotlinPluginVersion
 
 /**
- * Extension for `io.mcol.kotlin-behave`. Override the directory feature files live in:
+ * Extension for `io.mcol.kotlin-behave`. Tune the consumer setup:
  *
  * ```kotlin
  * behave {
- *     featureDir = "src/test/resources"
+ *     featureDir = "src/test/resources"   // where .feature files live
+ *     behaveVersion = "0.1.0-SNAPSHOT"    // kotlin-behave artifact version
+ *     kotestVersion = "6.1.11"            // kotest engine + runner version
  * }
  * ```
  */
@@ -18,9 +21,21 @@ public abstract class BehaveExtension {
     /** Directory holding `.feature` files, relative to the project dir. Wired into the `behave.featureDir` KSP arg. */
     public var featureDir: String = DEFAULT_FEATURE_DIR
 
+    /** Version of the `io.mcol.kotlin-behave:*` artifacts (annotations/core/kotest/ksp) to depend on. */
+    public var behaveVersion: String = DEFAULT_BEHAVE_VERSION
+
+    /** Version of the kotest engine + JUnit5 runner to depend on. */
+    public var kotestVersion: String = DEFAULT_KOTEST_VERSION
+
     public companion object {
         /** Default feature directory when `behave { featureDir = … }` is not set. */
         public const val DEFAULT_FEATURE_DIR: String = "src/test/resources"
+
+        /** Default kotlin-behave artifact version. */
+        public const val DEFAULT_BEHAVE_VERSION: String = "0.1.0-SNAPSHOT"
+
+        /** Default kotest version. */
+        public const val DEFAULT_KOTEST_VERSION: String = "6.1.11"
     }
 }
 
@@ -29,9 +44,9 @@ public abstract class BehaveExtension {
  * `plugins { id("io.mcol.kotlin-behave") }`.
  *
  * It applies the Kotlin JVM and KSP plugins, wires the `:core` / `:kotest` / `:annotations`
- * / `:ksp` artifacts plus the kotest engine + JUnit5 runner, sets the `behave.featureDir`
- * and `behave.projectDir` KSP args, registers the feature directory as a KSP task input,
- * and switches the test task to the JUnit Platform.
+ * / `:ksp` artifacts plus the kotest engine + JUnit5 runner and `kotlin-test` (all on the test
+ * source set), sets the `behave.featureDir` and `behave.projectDir` KSP args, registers the
+ * feature directory as a KSP task input, and switches the test task to the JUnit Platform.
  */
 public class KotlinBehavePlugin : Plugin<Project> {
     override fun apply(project: Project) {
@@ -40,13 +55,27 @@ public class KotlinBehavePlugin : Plugin<Project> {
         project.pluginManager.apply("org.jetbrains.kotlin.jvm")
         project.pluginManager.apply("com.google.devtools.ksp")
 
+        // Wire dependencies EAGERLY (not in afterEvaluate). The KSP Gradle plugin decides whether
+        // to enable its task based on whether the `kspTest` configuration has a processor; if we
+        // added the processor in afterEvaluate — after KSP has already configured its task — KSP
+        // would see an empty config and permanently skip the task (`onlyIf` false / "No providers
+        // found in processor classpath"), so a `.feature` change would never regenerate.
+        // Versions stay overridable via `behave { … }` because they're read through providers.
+        // Everything is on the TEST source set — @BehaveFeature step classes live in `src/test`
+        // and KSP (kspTest) generates the `*StepsSpec` + runnable `*GherkinTest` there;
+        // `annotations` must be test-visible (not a main `compileOnly`, which KSP can't see when
+        // resolving @BehaveFeature); `kotlin-test` is included so step assertions work out of box.
+        val behaveVersion = project.provider { extension.behaveVersion }
+        val kotestVersion = project.provider { extension.kotestVersion }
+        val kotlinVersion = project.getKotlinPluginVersion()
         project.dependencies.apply {
-            add("testImplementation", "io.mcol.kotlin-behave:core:$BEHAVE_VERSION")
-            add("testImplementation", "io.mcol.kotlin-behave:kotest:$BEHAVE_VERSION")
-            add("testImplementation", "io.kotest:kotest-framework-engine:$KOTEST_VERSION")
-            add("testImplementation", "io.kotest:kotest-runner-junit5:$KOTEST_VERSION")
-            add("compileOnly", "io.mcol.kotlin-behave:annotations:$BEHAVE_VERSION")
-            add("kspTest", "io.mcol.kotlin-behave:ksp:$BEHAVE_VERSION")
+            addProvider("testImplementation", behaveVersion.map { "io.mcol.kotlin-behave:annotations:$it" })
+            addProvider("testImplementation", behaveVersion.map { "io.mcol.kotlin-behave:core:$it" })
+            addProvider("testImplementation", behaveVersion.map { "io.mcol.kotlin-behave:kotest:$it" })
+            addProvider("testImplementation", kotestVersion.map { "io.kotest:kotest-framework-engine:$it" })
+            addProvider("testImplementation", kotestVersion.map { "io.kotest:kotest-runner-junit5:$it" })
+            add("testImplementation", "org.jetbrains.kotlin:kotlin-test:$kotlinVersion")
+            addProvider("kspTest", behaveVersion.map { "io.mcol.kotlin-behave:ksp:$it" })
         }
 
         project.tasks.withType(Test::class.java).configureEach { useJUnitPlatform() }
@@ -81,10 +110,5 @@ public class KotlinBehavePlugin : Plugin<Project> {
             }
             lint.configure { this.featureDir.set(featureDirectory) }
         }
-    }
-
-    internal companion object {
-        const val BEHAVE_VERSION: String = "0.1.0"
-        const val KOTEST_VERSION: String = "6.1.11"
     }
 }
