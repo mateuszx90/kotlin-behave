@@ -27,15 +27,29 @@ public abstract class BehaveExtension {
     /** Version of the kotest engine + JUnit5 runner to depend on. */
     public var kotestVersion: String = DEFAULT_KOTEST_VERSION
 
+    /**
+     * Multiplatform only: the Kotlin target whose test compilation runs KSP and executes on the
+     * JUnit Platform (e.g. `"jvm"` or `"desktop"`). KSP runs once on this host and the generated
+     * `*StepsSpec` / `*GherkinTest` — ordinary common Kotlin — are shared into `commonTest` so every
+     * target compiles them. Ignored by the JVM `io.mcol.kotlin-behave` plugin.
+     */
+    public var kspHostTarget: String = DEFAULT_KSP_HOST_TARGET
+
     public companion object {
         /** Default feature directory when `behave { featureDir = … }` is not set. */
         public const val DEFAULT_FEATURE_DIR: String = "src/test/resources"
+
+        /** Default feature directory for the multiplatform plugin (features live in `commonTest`). */
+        public const val DEFAULT_MULTIPLATFORM_FEATURE_DIR: String = "src/commonTest/resources"
 
         /** Default kotlin-behave artifact version. */
         public const val DEFAULT_BEHAVE_VERSION: String = "0.1.0-SNAPSHOT"
 
         /** Default kotest version. */
         public const val DEFAULT_KOTEST_VERSION: String = "6.1.11"
+
+        /** Default multiplatform KSP host target. */
+        public const val DEFAULT_KSP_HOST_TARGET: String = "jvm"
     }
 }
 

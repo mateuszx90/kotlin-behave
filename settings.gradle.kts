@@ -11,5 +11,8 @@ include(":benchmarks")
 dependencyResolutionManagement {
     repositories {
         mavenCentral()
+        // The kotest Gradle plugin (kotest-framework-plugin-gradle), a compile dependency of the
+        // :gradle-plugin convention plugin, is published only to the Gradle Plugin Portal.
+        gradlePluginPortal()
     }
 }
