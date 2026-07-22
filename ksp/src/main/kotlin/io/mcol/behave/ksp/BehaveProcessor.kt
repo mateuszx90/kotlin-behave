@@ -29,6 +29,15 @@ private data class MixinMethodKey(val name: String, val paramTypes: List<String>
 
 private data class MixinInfo(val qualifiedName: String, val simpleName: String)
 
+/**
+ * Identity of a generated data-table row class within the compilation: its package plus its
+ * simple name. Two feature files that share a data-table step (through a `@StepsMixin`) both
+ * want to emit the row class the step's `List<XxxRow>` parameter refers to; since they land in
+ * the same package the second declaration is a `Redeclaration` compile error. Keyed emission
+ * lets the processor declare each identical row class exactly once and reference it from the rest.
+ */
+private data class RowClassKey(val packageName: String, val simpleName: String)
+
 /** Matches KSP's rendering of an unresolved type, e.g. `<ERROR TYPE: FooRow>`, capturing `FooRow`. */
 private val ERROR_TYPE_REGEX = Regex("""<ERROR TYPE:\s*([^>]+)>""")
 
@@ -50,6 +59,7 @@ private data class StepBuildContext(
     val allStepInstances: List<FeatureFileParser.RawStep> = emptyList(), // every concrete step (Examples rows + standalone)
 )
 
+@Suppress("TooManyFunctions") // one KSP pipeline split into small focused parse/validate/emit helpers
 internal class BehaveProcessor(
     private val codeGenerator: CodeGenerator,
     private val logger: KSPLogger,
@@ -68,14 +78,24 @@ internal class BehaveProcessor(
     // Used to detect cross-feature duplication that the user hasn't covered with @StepsMixin.
     private var stepToFeatures: Map<String, Set<String>> = emptyMap()
 
+    // Row classes already declared in this process() run, by identity → column names. The first
+    // feature (in a deterministic order) to need a given row class declares it; later features
+    // sharing the same identity reference it instead of redeclaring it. A same-identity clash
+    // with a DIFFERENT column set is a genuine conflict and is reported as an error.
+    private val emittedRowClasses = mutableMapOf<RowClassKey, List<String>>()
+
     override fun process(resolver: Resolver): List<KSAnnotated> {
         val mixins = collectMixins(resolver)
         mixinRegistry = buildMixinRegistry(mixins)
         mixinSourceFiles = mixins.mapNotNull { it.containingFile }.distinct()
 
         val featureAnnotation = "io.mcol.behave.annotations.BehaveFeature"
+        // Sort by qualified name so row-class ownership (first declarer wins) is deterministic and
+        // independent of the order KSP hands symbols back — otherwise which spec declares a shared
+        // row class could flip between builds.
         val symbols = resolver.getSymbolsWithAnnotation(featureAnnotation)
             .filterIsInstance<KSClassDeclaration>()
+            .sortedBy { it.qualifiedName?.asString() ?: it.simpleName.asString() }
             .toList()
 
         stepToFeatures = buildStepToFeaturesMap(symbols)
@@ -83,6 +103,7 @@ internal class BehaveProcessor(
         // Collect all @TypeConverter functions
         val typeConverters = collectTypeConverters(resolver)
 
+        emittedRowClasses.clear()
         for (classDecl in symbols) {
             processClass(classDecl, resolver, typeConverters)
         }
@@ -441,7 +462,7 @@ internal class BehaveProcessor(
         // A @TypeConverter that reads more captured params than the step provides → runtime IOOBE.
         converterArityErrors(generatedSteps).forEach { logger.error(it, classDecl) }
 
-        val rowClasses = buildRowClasses(generatedSteps, parsed.steps)
+        val rowClasses = buildRowClasses(generatedSteps, parsed.steps, packageName, classDecl)
 
         // Match each generated step against the mixin registry. A step whose
         // (methodName, paramTypes) matches a @StepsMixin method becomes "inherited" —
@@ -551,6 +572,8 @@ internal class BehaveProcessor(
     private fun buildRowClasses(
         generatedSteps: List<io.mcol.behave.ksp.CodeGenerator.GeneratedStep>,
         parsedSteps: List<FeatureFileParser.ParsedStep>,
+        packageName: String,
+        classDecl: KSClassDeclaration,
     ): List<io.mcol.behave.ksp.CodeGenerator.GeneratedRowClass> = generatedSteps
         .filter { step ->
             step.params.any { param ->
@@ -565,10 +588,39 @@ internal class BehaveProcessor(
             val rowParams = originalStep.tableColumns.map { col ->
                 io.mcol.behave.ksp.CodeGenerator.StepParam(name = col, typeName = "String")
             }
+            // A qualified name (contains ".") is user-defined and already exists — never emit it.
+            // Otherwise emit it only for the FIRST feature (in the deterministic process order)
+            // that needs this identity; later features referencing the same shared step — e.g. one
+            // provided by a @StepsMixin — reuse the single declaration instead of redeclaring it.
+            val userDefined = rowClassName.contains(".")
+            val shouldEmit = if (userDefined) {
+                false
+            } else {
+                val key = RowClassKey(packageName, rowClassName)
+                val columns = rowParams.map { it.name }
+                val existing = emittedRowClasses[key]
+                when {
+                    existing == null -> {
+                        emittedRowClasses[key] = columns
+                        true
+                    }
+                    existing != columns -> {
+                        logger.error(
+                            "Data-table row class '$rowClassName' is generated with conflicting " +
+                                "columns $existing vs $columns across feature files in package " +
+                                "'$packageName'. Give the diverging steps distinct wording (distinct " +
+                                "method names) so their row classes don't collide.",
+                            classDecl,
+                        )
+                        false
+                    }
+                    else -> false
+                }
+            }
             io.mcol.behave.ksp.CodeGenerator.GeneratedRowClass(
                 name = rowClassName,
                 params = rowParams,
-                shouldEmit = !rowClassName.contains("."),
+                shouldEmit = shouldEmit,
             )
         }
 
