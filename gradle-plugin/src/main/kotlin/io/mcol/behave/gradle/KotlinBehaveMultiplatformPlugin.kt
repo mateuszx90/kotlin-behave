@@ -47,82 +47,100 @@ public class KotlinBehaveMultiplatformPlugin : Plugin<Project> {
 
         val kotlinVersion = project.getKotlinPluginVersion()
 
-        // Derived host-target names, read lazily so a consumer override of `kspHostTarget` still lands
-        // on the right source sets / configurations (default target = "jvm").
-        fun hostTestSourceSet() = "${extension.kspHostTarget}Test" // e.g. jvmTest / desktopTest
+        // The `ksp<Host>Test` configuration name, read lazily so a consumer override of `kspHostTarget`
+        // still lands on the right configuration (default target = "jvm").
         fun kspConfig() = "ksp${extension.kspHostTarget.replaceFirstChar { it.uppercase() }}Test"
-        fun generatedDir() = project.layout.buildDirectory
-            .dir("generated/ksp/${extension.kspHostTarget}/${extension.kspHostTarget}Test/kotlin")
 
-        project.pluginManager.withPlugin("org.jetbrains.kotlin.multiplatform") {
-            val kmp = project.extensions.getByType(KotlinMultiplatformExtension::class.java)
-
-            // commonTest: behave runtime + kotest engine + kotlin-test, so the generated spec
-            // compiles for every target. Also share the host-generated *StepsSpec / *GherkinTest here
-            // (added as a srcDir at configuration time so every target's compile picks it up).
-            kmp.sourceSets.matching { it.name == "commonTest" }.configureEach {
-                this.kotlin.srcDir(generatedDir())
-                dependencies {
-                    implementation("org.jetbrains.kotlin:kotlin-test:$kotlinVersion")
-                    implementation("io.mcol.kotlin-behave:annotations:${extension.behaveVersion}")
-                    implementation("io.mcol.kotlin-behave:core:${extension.behaveVersion}")
-                    implementation("io.mcol.kotlin-behave:kotest:${extension.behaveVersion}")
-                    implementation("io.kotest:kotest-framework-engine:${extension.kotestVersion}")
-                }
-            }
-            // Host test source set: the JUnit-platform runner that actually executes the specs.
-            kmp.sourceSets.matching { it.name == hostTestSourceSet() }.configureEach {
-                dependencies {
-                    implementation("io.kotest:kotest-runner-junit5:${extension.kotestVersion}")
-                }
-            }
-        }
-
-        // KSP processor on the host test compilation only; its output is shared into commonTest.
-        // Added as the `ksp<Host>Test` configuration is realized (configuration time, NOT
-        // afterEvaluate) — adding a processor after KSP has configured its task makes KSP see an
-        // empty processor classpath and permanently skip generation.
+        // KSP processor on the host test compilation. Added as the `ksp<Host>Test` configuration is
+        // realized (configuration time, NOT afterEvaluate) — adding a processor after KSP has
+        // configured its task makes KSP see an empty processor classpath and permanently skip generation.
         project.configurations.matching { it.name == kspConfig() }.configureEach {
             project.dependencies.add(name, "io.mcol.kotlin-behave:ksp:${extension.behaveVersion}")
         }
 
         project.tasks.withType(Test::class.java).configureEach { useJUnitPlatform() }
 
-        // The rest needs the fully-evaluated source sets / tasks: KSP args, dropping the generated dir
-        // from the host test source set, and the cross-target task dependency + feature-dir input.
-        project.afterEvaluate {
+        // All source-set / task wiring is flag-dependent and MUST run after the consumer's `behave { }`
+        // block. It can't be done in an eager `sourceSets.configureEach`, because the Kotlin
+        // Multiplatform plugin realizes commonTest/<host>Test at ITS apply time — before the script
+        // body runs `behave { }` — so an eager body would read `shareAcrossTargets` at its default and,
+        // in non-sharing mode, wrongly add the generated dir to commonTest. afterEvaluate reads the
+        // final flag values once.
+        project.pluginManager.withPlugin("org.jetbrains.kotlin.multiplatform") {
             val kmp = project.extensions.getByType(KotlinMultiplatformExtension::class.java)
-            val kspTaskName = "kspTestKotlin${extension.kspHostTarget.replaceFirstChar { it.uppercase() }}"
-            val genDirFile = generatedDir().get().asFile
+            project.afterEvaluate {
+                val share = extension.shareAcrossTargets
+                val host = extension.kspHostTarget
+                val hostTestName = "${host}Test"
+                val kspTaskName = "kspTestKotlin${host.replaceFirstChar { it.uppercase() }}"
+                val generatedDir = project.layout.buildDirectory.dir("generated/ksp/$host/$hostTestName/kotlin")
 
-            val ksp = project.extensions.getByType(KspExtension::class.java)
-            ksp.arg("behave.projectDir", project.projectDir.absolutePath)
-            ksp.arg("behave.featureDir", extension.featureDir)
+                // When not sharing, features live on the host test source set unless the consumer set an
+                // explicit dir; auto-default keeps the common case to a one-line `behave { }`.
+                val featureDir = if (!share && extension.featureDir == BehaveExtension.DEFAULT_MULTIPLATFORM_FEATURE_DIR) {
+                    "src/$hostTestName/resources"
+                } else {
+                    extension.featureDir
+                }
 
-            // Drop the generated dir from the host test source set's own srcDirs (it already inherits
-            // commonTest, where we added it — avoids a duplicate class on the host target).
-            val hostTest = kmp.sourceSets.getByName(hostTestSourceSet())
-            hostTest.kotlin.setSrcDirs(hostTest.kotlin.srcDirs.filter { it != genDirFile })
+                val ksp = project.extensions.getByType(KspExtension::class.java)
+                ksp.arg("behave.projectDir", project.projectDir.absolutePath)
+                ksp.arg("behave.featureDir", featureDir)
 
-            // KSP only runs on the host test compilation, but every target's test compile/link —
-            // including the host, whose implicit KSP dependency we broke by moving the generated dir
-            // out of its own srcDirs — consumes the generated sources via commonTest. So make every
-            // test compile/link/ksp task wait for the host KSP task (never itself).
-            val kspHostTask = project.tasks.named(kspTaskName)
-            // The processor reads .feature files straight from disk, so KSP — which only tracks Kotlin
-            // sources for incrementality — would stay UP-TO-DATE when a .feature changes with no Kotlin
-            // edit, leaving the generated *GherkinTest with stale embedded text. Declaring the feature
-            // dir as an input re-runs generation whenever any .feature changes.
-            kspHostTask.configure {
-                inputs.dir(project.layout.projectDirectory.dir(extension.featureDir))
-                    .withPropertyName("behaveFeatureFiles")
-                    .withPathSensitivity(PathSensitivity.RELATIVE)
+                // The processor reads .feature files straight from disk, so KSP — which only tracks
+                // Kotlin sources for incrementality — would stay UP-TO-DATE when a .feature changes with
+                // no Kotlin edit, leaving the generated *GherkinTest with stale embedded text. Declaring
+                // the feature dir as an input re-runs generation whenever any .feature changes.
+                val kspHostTask = project.tasks.named(kspTaskName)
+                kspHostTask.configure {
+                    inputs.dir(project.layout.projectDirectory.dir(featureDir))
+                        .withPropertyName("behaveFeatureFiles")
+                        .withPathSensitivity(PathSensitivity.RELATIVE)
+                }
+
+                // behave runtime + kotest engine + kotlin-test go on commonTest when sharing (so every
+                // target compiles the generated spec) or the host test source set when not (host-only).
+                val runtimeSourceSet = if (share) "commonTest" else hostTestName
+                kmp.sourceSets.getByName(runtimeSourceSet).dependencies { addBehaveRuntime(extension, kotlinVersion) }
+                // The JUnit-platform runner that actually executes the specs always runs on the host.
+                kmp.sourceSets.getByName(hostTestName).dependencies {
+                    implementation("io.kotest:kotest-runner-junit5:${extension.kotestVersion}")
+                }
+
+                if (share) {
+                    // Share the host-generated *StepsSpec / *GherkinTest into commonTest so every target
+                    // compiles it, and drop it from the host test source set's own srcDirs (it already
+                    // inherits commonTest — avoids a duplicate class on the host target).
+                    kmp.sourceSets.getByName("commonTest").kotlin.srcDir(generatedDir)
+                    val genDirFile = generatedDir.get().asFile
+                    val hostTest = kmp.sourceSets.getByName(hostTestName)
+                    hostTest.kotlin.setSrcDirs(hostTest.kotlin.srcDirs.filter { it != genDirFile })
+
+                    // KSP only runs on the host test compilation, but every target's test compile/link —
+                    // including the host, whose implicit KSP dependency we broke by moving the generated
+                    // dir out of its own srcDirs — consumes the generated sources via commonTest. So make
+                    // every test compile/link/ksp task wait for the host KSP task (never itself).
+                    project.tasks.matching {
+                        it.name != kspTaskName &&
+                            it.name.contains("Test") &&
+                            (it.name.startsWith("compile") || it.name.startsWith("link") || it.name.startsWith("ksp"))
+                    }.configureEach { dependsOn(kspHostTask) }
+                }
+                // When not sharing, the generated dir stays in the host test source set, so KSP's own
+                // implicit compile→ksp dependency is intact — no extra wiring needed.
             }
-            project.tasks.matching {
-                it.name != kspTaskName &&
-                    it.name.contains("Test") &&
-                    (it.name.startsWith("compile") || it.name.startsWith("link") || it.name.startsWith("ksp"))
-            }.configureEach { dependsOn(kspHostTask) }
         }
+    }
+
+    /** The behave runtime + kotest engine + kotlin-test, shared between the sharing / non-sharing modes. */
+    private fun org.jetbrains.kotlin.gradle.plugin.KotlinDependencyHandler.addBehaveRuntime(
+        extension: BehaveExtension,
+        kotlinVersion: String,
+    ) {
+        implementation("org.jetbrains.kotlin:kotlin-test:$kotlinVersion")
+        implementation("io.mcol.kotlin-behave:annotations:${extension.behaveVersion}")
+        implementation("io.mcol.kotlin-behave:core:${extension.behaveVersion}")
+        implementation("io.mcol.kotlin-behave:kotest:${extension.behaveVersion}")
+        implementation("io.kotest:kotest-framework-engine:${extension.kotestVersion}")
     }
 }

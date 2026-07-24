@@ -35,6 +35,15 @@ public abstract class BehaveExtension {
      */
     public var kspHostTarget: String = DEFAULT_KSP_HOST_TARGET
 
+    /**
+     * Multiplatform only: whether the generated `*StepsSpec` / `*GherkinTest` are shared into
+     * `commonTest` so every target compiles and runs them (`true`, the sorban pattern), or kept on
+     * the host target's own test source set so only the host runs the BDD suite (`false`, the
+     * Tetris / sudoku / mobile pattern). When `false`, the behave test dependencies and features
+     * live on the host test source set (`featureDir` defaults to `src/<host>Test/resources`).
+     */
+    public var shareAcrossTargets: Boolean = DEFAULT_SHARE_ACROSS_TARGETS
+
     public companion object {
         /** Default feature directory when `behave { featureDir = … }` is not set. */
         public const val DEFAULT_FEATURE_DIR: String = "src/test/resources"
@@ -50,6 +59,9 @@ public abstract class BehaveExtension {
 
         /** Default multiplatform KSP host target. */
         public const val DEFAULT_KSP_HOST_TARGET: String = "jvm"
+
+        /** Default for [shareAcrossTargets]: share the generated specs into `commonTest`. */
+        public const val DEFAULT_SHARE_ACROSS_TARGETS: Boolean = true
     }
 }
 

@@ -1,3 +1,6 @@
+import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+
 plugins {
     `kotlin-dsl`
     `java-gradle-plugin`
@@ -6,6 +9,17 @@ plugins {
 
 group = "io.mcol.kotlin-behave"
 version = "0.1.0-SNAPSHOT"
+
+// `kotlin-dsl` pins the compile to Kotlin language/API version 1.8 for DSL-accessor stability. When
+// this plugin is built standalone that is fine (Gradle's embedded Kotlin still supports 1.8), but a
+// composite consumer (e.g. bdd-sudoku / mobile `includeBuild`s it for the plugin) unifies the Kotlin
+// compiler to its own 2.3.x, which rejects language version 1.8. Pin to 2.0 so it compiles either way.
+tasks.withType<KotlinCompile>().configureEach {
+    compilerOptions {
+        languageVersion.set(KotlinVersion.KOTLIN_2_0)
+        apiVersion.set(KotlinVersion.KOTLIN_2_0)
+    }
+}
 
 dependencies {
     implementation(libs.kotlin.gradlePlugin)
