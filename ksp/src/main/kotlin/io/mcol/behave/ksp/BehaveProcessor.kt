@@ -259,8 +259,13 @@ internal class BehaveProcessor(
             if (idx in consumedIndices) {
                 null
             } else {
-                step.typeConversions[idx]?.let { canonicalGeneratedParamType(it) }
-                    ?: step.typeConverters[idx]?.returnType?.let { canonicalGeneratedParamType(it) }
+                // A @Type / @TypeConverter target is carried as a FULLY-QUALIFIED name
+                // (e.g. `io.mcol.demo.Item`), but the mixin registry keys every parameter by its
+                // SIMPLE name (`canonicalTypeName` → `simpleDeclName`). Reduce the converted type to
+                // its simple name too, otherwise a mixin step with a `@Type`-converted parameter never
+                // matches and is wrongly treated as undeclared cross-feature divergence.
+                step.typeConversions[idx]?.let { canonicalGeneratedParamType(it).substringAfterLast('.') }
+                    ?: step.typeConverters[idx]?.returnType?.let { canonicalGeneratedParamType(it).substringAfterLast('.') }
                     ?: canonicalGeneratedParamType(param.typeName)
             }
         }.filterNotNull()
