@@ -38,6 +38,9 @@ public class KotlinBehaveMultiplatformPlugin : Plugin<Project> {
         val extension = project.extensions.create("behave", BehaveExtension::class.java).apply {
             // Features live in commonTest for a multiplatform module, not the JVM default.
             featureDir = BehaveExtension.DEFAULT_MULTIPLATFORM_FEATURE_DIR
+            // This is the plugin's own default, not a consumer choice — non-sharing mode may still
+            // re-default it to the host test source set below.
+            isFeatureDirUserSet = false
         }
 
         project.pluginManager.apply("com.google.devtools.ksp")
@@ -47,15 +50,40 @@ public class KotlinBehaveMultiplatformPlugin : Plugin<Project> {
 
         val kotlinVersion = project.getKotlinPluginVersion()
 
-        // The `ksp<Host>Test` configuration name, read lazily so a consumer override of `kspHostTarget`
-        // still lands on the right configuration (default target = "jvm").
+        // The `ksp<Host>Test` configuration name, resolved from the FINAL `kspHostTarget`.
         fun kspConfig() = "ksp${extension.kspHostTarget.replaceFirstChar { it.uppercase() }}Test"
 
-        // KSP processor on the host test compilation. Added as the `ksp<Host>Test` configuration is
-        // realized (configuration time, NOT afterEvaluate) — adding a processor after KSP has
-        // configured its task makes KSP see an empty processor classpath and permanently skip generation.
-        project.configurations.matching { it.name == kspConfig() }.configureEach {
-            project.dependencies.add(name, "io.mcol.kotlin-behave:ksp:${extension.behaveVersion}")
+        // KSP processor on the host test compilation. Two constraints pull in opposite directions:
+        //
+        //  1. The dependency must be DECLARED at configuration time. Adding a processor in
+        //     afterEvaluate — after KSP has configured its task — makes KSP see an empty processor
+        //     classpath and permanently skip generation (`onlyIf` false), so a `.feature` change
+        //     never regenerates.
+        //  2. Which configuration is the host one can only be known AFTER the consumer's `behave { }`
+        //     block has run. `kspDesktopTest` and friends are already realized by the time this
+        //     plugin applies KSP (the KMP targets come from convention plugins applied before us), so
+        //     a `configurations.matching { it.name == kspConfig() }` predicate would be evaluated
+        //     eagerly against the DEFAULT host ("jvm"), never match `kspDesktopTest`, and silently
+        //     leave KSP skipped — a false green: stale generated specs still compile and pass.
+        //
+        // So: declare the dependency on every `ksp<Target>Test` configuration, but as a PROVIDER that
+        // only yields a coordinate for the configuration matching the final `kspHostTarget`. The
+        // declaration happens at configuration time; the host decision is deferred to resolution.
+        project.configurations.configureEach {
+            val configurationName = name
+            if (!configurationName.startsWith("ksp") || !configurationName.endsWith("Test")) return@configureEach
+            project.dependencies.addProvider(
+                configurationName,
+                project.provider {
+                    // An absent provider contributes no dependency, leaving non-host KSP
+                    // configurations untouched.
+                    if (configurationName == kspConfig()) {
+                        "io.mcol.kotlin-behave:ksp:${extension.behaveVersion}"
+                    } else {
+                        null
+                    }
+                },
+            )
         }
 
         project.tasks.withType(Test::class.java).configureEach { useJUnitPlatform() }
@@ -76,8 +104,11 @@ public class KotlinBehaveMultiplatformPlugin : Plugin<Project> {
                 val generatedDir = project.layout.buildDirectory.dir("generated/ksp/$host/$hostTestName/kotlin")
 
                 // When not sharing, features live on the host test source set unless the consumer set an
-                // explicit dir; auto-default keeps the common case to a one-line `behave { }`.
-                val featureDir = if (!share && extension.featureDir == BehaveExtension.DEFAULT_MULTIPLATFORM_FEATURE_DIR) {
+                // explicit dir; auto-default keeps the common case to a one-line `behave { }`. The
+                // check is on whether the consumer ASSIGNED the property, not on its value — mobile
+                // runs non-sharing with features explicitly kept in `src/commonTest/resources`, which
+                // a value comparison against the default would silently override.
+                val featureDir = if (!share && !extension.isFeatureDirUserSet) {
                     "src/$hostTestName/resources"
                 } else {
                     extension.featureDir
@@ -137,6 +168,13 @@ public class KotlinBehaveMultiplatformPlugin : Plugin<Project> {
         extension: BehaveExtension,
         kotlinVersion: String,
     ) {
+        // NOTE: this is the plain kotlin-test artifact, which carries the assertion functions but
+        // NOT the `kotlin.test.Test` annotation — that `expect` annotation's actual lives in the
+        // framework variant (kotlin-test-junit5). Kotlin picks that variant in its OWN afterEvaluate,
+        // which runs before this plugin's, so a kotlin-test contributed from here can never be
+        // rewritten (switching to `kotlin("test")` does not help — verified). Consumers whose test
+        // source sets contain plain `kotlin.test.Test` unit tests alongside their behave specs must
+        // therefore keep declaring kotlin-test themselves, in the `kotlin { }` DSL.
         implementation("org.jetbrains.kotlin:kotlin-test:$kotlinVersion")
         implementation("io.mcol.kotlin-behave:annotations:${extension.behaveVersion}")
         implementation("io.mcol.kotlin-behave:core:${extension.behaveVersion}")

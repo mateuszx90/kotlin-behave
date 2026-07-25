@@ -20,6 +20,21 @@ import org.jetbrains.kotlin.gradle.plugin.getKotlinPluginVersion
 public abstract class BehaveExtension {
     /** Directory holding `.feature` files, relative to the project dir. Wired into the `behave.featureDir` KSP arg. */
     public var featureDir: String = DEFAULT_FEATURE_DIR
+        set(value) {
+            field = value
+            isFeatureDirUserSet = true
+        }
+
+    /**
+     * Whether a consumer assigned [featureDir] themselves.
+     *
+     * The multiplatform plugin's non-sharing mode defaults the feature dir to the host test source
+     * set, but must not do that when the consumer asked for a specific directory — including when
+     * that directory happens to be spelled the same as a default. Comparing [featureDir] against the
+     * default value cannot tell those two apart (mobile sets `src/commonTest/resources` explicitly
+     * while running non-sharing, and had its choice silently overridden to `src/desktopTest/resources`).
+     */
+    internal var isFeatureDirUserSet: Boolean = false
 
     /** Version of the `io.mcol.kotlin-behave:*` artifacts (annotations/core/kotest/ksp) to depend on. */
     public var behaveVersion: String = DEFAULT_BEHAVE_VERSION

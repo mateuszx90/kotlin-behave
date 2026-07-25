@@ -61,10 +61,47 @@ nesting levels — Gradle hangs at ~60% configuration (see root CLAUDE.md).
       and cook-book (spring-service → spring-library, 23 features / Testcontainers) is **163/163 green,
       byte-for-byte the pre-migration baseline**. Note the archetype modules (`modules/*`) have no test
       sources yet, so spring-library's behave wiring is exercised through cook-book only.
-- [ ] **P5 — mobile.** Replace behave wiring in `base.feature` (and `common.app`) build-logic with the MP
-      plugin, `behave { kspHostTarget = "desktop"; shareAcrossTargets = false }`. Highest risk (fragile
-      composite; slow desktop build+test). Verify one feature module `:features:<x>:presentation:desktopTest`.
-      Watch for pre-existing divergence/@Type breakage across the 12 feature modules.
+- [x] **P5 — mobile feature modules.** All 13 `features/*/presentation` modules now apply
+      `io.mcol.kotlin-behave.multiplatform` with
+      `behave { kspHostTarget = "desktop"; shareAcrossTargets = false; featureDir = "src/commonTest/resources" }`
+      (features in commonTest, steps + generated specs on the desktop host). ~15 lines of duplicated
+      wiring per module removed; the dead `libs.kotlin.behave` commonTest dependency is gone from the
+      `base.feature` / `compose.base` conventions (only the two app modules use behave in commonTest,
+      and they declare it themselves). `mavenLocal()` added to mobile's `pluginManagement.repositories`.
+      Verified against a pre-migration baseline: **437 tests, 0 failures, per-module counts identical**,
+      from clean `build/generated/ksp` dirs, with every `kspTestKotlinDesktop` actually executing.
+
+      **Unblocked two kotlin-behave plugin bugs, both silent** (regression tests added, each confirmed
+      to fail without its fix):
+      1. *`kspHostTarget` was never honoured.* The processor was attached via
+         `configurations.matching { it.name == kspConfig() }`, whose predicate Gradle evaluates as each
+         configuration is realized. Mobile's KMP targets come from convention plugins applied **before**
+         this one, so `kspDesktopTest` already existed and was tested against the DEFAULT host (`jvm`) —
+         never matched, processor never added, `kspTestKotlinDesktop` permanently SKIPPED. This is a
+         **false green**: previously-generated specs still compile and pass, so only a clean build
+         reveals it. Now every `ksp<Target>Test` gets a *provider* dependency that yields the
+         coordinate only for the final host (declared at configuration time, decided at resolution).
+      2. *An explicit `featureDir` equal to the default was discarded.* Non-sharing mode re-defaults the
+         feature dir to the host test source set and detected "unset" by comparing against the default
+         value — so mobile's explicit `src/commonTest/resources` was overridden to
+         `src/desktopTest/resources`, which does not exist. Now tracked by assignment, not by value.
+
+- [ ] **P5b — `apps/cook-book/composeApp` (and `apps/wordTrainer/composeApp`).** NOT migrated; still on
+      the hand-rolled wiring, which works. These are the *sharing* pattern with `kspHostTarget = "desktop"`
+      (44 step files in commonTest), so on paper they fit `shareAcrossTargets = true` — but they also hold
+      plain `kotlin.test.Test` unit tests in commonTest, and that is the blocker:
+
+      > Kotlin resolves `kotlin.test.Test` — an `expect` annotation — from the **framework variant**
+      > (`kotlin-test-junit5`), which it selects in its own `afterEvaluate`. The plugin contributes its
+      > source-set dependencies from a *later* `afterEvaluate`, so any `kotlin-test` it adds is never
+      > rewritten and `import kotlin.test.Test` stops resolving (20 compile errors; assertion functions
+      > still resolve, which makes it look unrelated). Switching the plugin to `kotlin("test")` was tried
+      > and does **not** help — the timing, not the coordinate, is the problem.
+
+      The feature modules are unaffected because their commonTest holds only kotest specs. Migrating these
+      two needs the plugin to contribute source-set dependencies at configuration time rather than in
+      `afterEvaluate` — a real change to the plugin's structure, not a consumer tweak. Also note both
+      declare a dead `kspAndroidTest` processor (neither has androidTest sources).
 
 ## Risks / watch-outs
 - Composite plugin resolution: adding `pluginManagement.includeBuild` while a top-level `includeBuild`
@@ -79,3 +116,9 @@ nesting levels — Gradle hangs at ~60% configuration (see root CLAUDE.md).
 - KSP processor dependency must be added at configuration time (as the `ksp<Host>Test` config is
   realized), never in `afterEvaluate` — otherwise KSP sees an empty processor classpath and skips.
 - Every product-build module change needs its own verified build (safe-commit runs full desktop build+test).
+- **A green build does not prove KSP ran.** If the processor is missing, KSP prints `SKIPPED` and the
+  previously-generated specs still compile and pass. Always verify a migrated module after
+  `rm -rf build/generated/ksp`, and check the `kspTestKotlin<Host>` task actually executed.
+- **The plugin adds its source-set dependencies in `afterEvaluate`**, which is too late for Kotlin's
+  `kotlin-test` framework-variant selection. Consumers with plain `kotlin.test.Test` tests in a shared
+  test source set must keep declaring kotlin-test (and the JUnit5 runner) in their own `kotlin { }` DSL.
