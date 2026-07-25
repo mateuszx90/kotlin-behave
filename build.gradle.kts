@@ -166,9 +166,18 @@ allprojects {
 
 tasks.register("installGitHooks") {
     description = "Configures git to use .githooks/ directory"
+    // Capture at configuration time so the doLast body doesn't touch `project` (config-cache safe).
+    val gitRoot = rootDir
     doLast {
+        // .directory(gitRoot) is LOAD-BEARING. Without it the ProcessBuilder inherits the Gradle
+        // daemon's cwd — and this build is an included build of one-code-man (mobile ⊃ kotlin-behave),
+        // so a daemon started at the monorepo root pointed the ROOT repo's core.hooksPath at a
+        // `.githooks` directory that only exists here. Git silently ignores a missing hooks dir, so
+        // the monorepo's safe-commit hook stopped running with no error whatsoever, and commits
+        // sailed through unverified. Always configure THIS repository.
         val exitCode =
             ProcessBuilder("git", "config", "core.hooksPath", ".githooks")
+                .directory(gitRoot)
                 .redirectErrorStream(true)
                 .start()
                 .waitFor()
