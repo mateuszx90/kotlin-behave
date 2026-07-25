@@ -59,6 +59,22 @@ public abstract class BehaveExtension {
      */
     public var shareAcrossTargets: Boolean = DEFAULT_SHARE_ACROSS_TARGETS
 
+    /**
+     * Force every `Test` task to re-run even when Gradle considers it UP-TO-DATE.
+     *
+     * Consumers used to set `outputs.upToDateWhen { false }` by hand because a `.feature` edit with
+     * no Kotlin edit left KSP up to date and the stale generated spec still passed. That is fixed
+     * properly now — the feature directory is a declared KSP input, so a `.feature` change
+     * regenerates, recompiles and re-runs the affected tests on its own. This flag is therefore no
+     * longer a correctness workaround; it only exists for the "I don't trust an UP-TO-DATE green"
+     * preference, and defaults to `false` so builds pay Gradle's normal (correct) caching.
+     *
+     * Overridable per invocation with `-Pbehave.rerunTests=true`, which wins over this property so
+     * a one-off paranoid run needs no build-script edit. Note the reverse also works
+     * (`-Pbehave.rerunTests=false` on a module that opted in).
+     */
+    public var alwaysRerunTests: Boolean = DEFAULT_ALWAYS_RERUN_TESTS
+
     public companion object {
         /** Default feature directory when `behave { featureDir = … }` is not set. */
         public const val DEFAULT_FEATURE_DIR: String = "src/test/resources"
@@ -77,7 +93,66 @@ public abstract class BehaveExtension {
 
         /** Default for [shareAcrossTargets]: share the generated specs into `commonTest`. */
         public const val DEFAULT_SHARE_ACROSS_TARGETS: Boolean = true
+
+        /** Default for [alwaysRerunTests]: honour Gradle's up-to-date checks. */
+        public const val DEFAULT_ALWAYS_RERUN_TESTS: Boolean = false
+
+        /** Gradle property that overrides [alwaysRerunTests] for a single invocation. */
+        public const val RERUN_TESTS_PROPERTY: String = "behave.rerunTests"
     }
+}
+
+/**
+ * Wires the three ways to choose between cached and forced-fresh test runs, and registers the two
+ * entry-point tasks.
+ *
+ * Precedence, most explicit first:
+ *  1. `-Pbehave.rerunTests=true|false` — a single invocation, overrides everything.
+ *  2. asking for [BehaveTasks.FRESH] / [BehaveTasks.CACHED] on the command line.
+ *  3. [BehaveExtension.alwaysRerunTests] in the build script (default `false`).
+ *
+ * The `upToDateWhen` spec is registered unconditionally but reads the decision lazily, at
+ * up-to-date-check time, so a `behave { }` block appearing after the plugin is applied still counts.
+ * Returning `true` is a no-op for Gradle — normal input checks still decide.
+ */
+internal fun Project.configureTestRerunPolicy(extension: BehaveExtension) {
+    val override = providers.gradleProperty(BehaveExtension.RERUN_TESTS_PROPERTY).map { it.toBoolean() }
+    // Which entry point was requested is known at configuration time. Matching on the bare name as
+    // well as any `:path:name` form so `./gradlew :app:behaveTestFresh` counts too.
+    val requested = gradle.startParameter.taskNames.map { it.substringAfterLast(':') }
+    val freshRequested = BehaveTasks.FRESH in requested
+    val cachedRequested = BehaveTasks.CACHED in requested
+
+    val testTasks = tasks.withType(Test::class.java)
+    testTasks.configureEach {
+        outputs.upToDateWhen {
+            val rerun = override.orNull
+                ?: when {
+                    freshRequested -> true
+                    cachedRequested -> false
+                    else -> extension.alwaysRerunTests
+                }
+            !rerun
+        }
+    }
+
+    tasks.register(BehaveTasks.CACHED) {
+        group = BehaveTasks.GROUP
+        description = "Runs the test suites, honouring Gradle's up-to-date checks (skips unchanged modules)."
+        dependsOn(testTasks)
+    }
+    tasks.register(BehaveTasks.FRESH) {
+        group = BehaveTasks.GROUP
+        description = "Runs the test suites unconditionally, ignoring UP-TO-DATE. Use when you distrust a cached green."
+        dependsOn(testTasks)
+    }
+}
+
+/** Names of the entry-point tasks [configureTestRerunPolicy] registers. */
+internal object BehaveTasks {
+    const val GROUP = "behave"
+    const val CACHED = "behaveTest"
+    const val FRESH = "behaveTestFresh"
 }
 
 /**
@@ -88,6 +163,9 @@ public abstract class BehaveExtension {
  * / `:ksp` artifacts plus the kotest engine + JUnit5 runner and `kotlin-test` (all on the test
  * source set), sets the `behave.featureDir` and `behave.projectDir` KSP args, registers the
  * feature directory as a KSP task input, and switches the test task to the JUnit Platform.
+ *
+ * Also registers `behaveTest` (cached) and `behaveTestFresh` (forced re-run) — see
+ * [configureTestRerunPolicy] and [BehaveExtension.alwaysRerunTests].
  */
 public class KotlinBehavePlugin : Plugin<Project> {
     override fun apply(project: Project) {
@@ -120,6 +198,7 @@ public class KotlinBehavePlugin : Plugin<Project> {
         }
 
         project.tasks.withType(Test::class.java).configureEach { useJUnitPlatform() }
+        project.configureTestRerunPolicy(extension)
 
         val lint = project.tasks.register("behaveLint", BehaveLintTask::class.java) {
             group = "verification"

@@ -26,7 +26,10 @@ import org.jetbrains.kotlin.gradle.plugin.getKotlinPluginVersion
  *    test source set (which already inherits `commonTest`) so every target compiles them once;
  *  - a `dependsOn` from every target's test compile/link/ksp task to the host KSP task, plus the
  *    feature dir as a KSP input so a `.feature` edit re-runs generation;
- *  - `useJUnitPlatform()` on the host `Test` task.
+ *  - `useJUnitPlatform()` on the host `Test` task;
+ *  - `behaveTest` (cached) and `behaveTestFresh` (forced re-run) entry points — see
+ *    [configureTestRerunPolicy]. Consumers no longer need `outputs.upToDateWhen { false }`: the
+ *    feature dir is a declared KSP input, so a `.feature` edit regenerates and re-runs by itself.
  *
  * Tune via the shared `behave { }` extension — notably [BehaveExtension.kspHostTarget] (default
  * `"jvm"`; set `"desktop"` for Compose Multiplatform modules) and [BehaveExtension.featureDir].
@@ -87,6 +90,7 @@ public class KotlinBehaveMultiplatformPlugin : Plugin<Project> {
         }
 
         project.tasks.withType(Test::class.java).configureEach { useJUnitPlatform() }
+        project.configureTestRerunPolicy(extension)
 
         // All source-set / task wiring is flag-dependent and MUST run after the consumer's `behave { }`
         // block. It can't be done in an eager `sourceSets.configureEach`, because the Kotlin
