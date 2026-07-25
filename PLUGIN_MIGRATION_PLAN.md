@@ -41,22 +41,37 @@ nesting levels — Gradle hangs at ~60% configuration (see root CLAUDE.md).
 
 - [x] **P0 — Plugin foundation.** `io.mcol.kotlin-behave.multiplatform` (sharing mode) + migrate sorban.
       Verified: 10 scenarios green on jvm/js/wasmJs/ios. Commits: kotlin-behave `0e6fb70`, monorepo `a5563fbc`.
-- [ ] **P1 — Non-sharing mode.** Add `shareAcrossTargets` to the MP plugin; deps/features on the host test
-      source set, no commonTest sharing, no cross-target dependsOn. Republish to mavenLocal.
-- [ ] **P2 — bdd-sudoku-example.** Proof of composite plugin resolution + non-sharing mode.
-      `pluginManagement { includeBuild("../kotlin-behave") }`; build.gradle → `behave { shareAcrossTargets = false }`.
-      Verify: `./gradlew jvmTest`.
-- [ ] **P3 — Tetris.** Same as P2 (has ios targets but BDD stays jvm-only). Verify `./gradlew jvmTest`.
-- [ ] **P4 — backend.** Point `backend.spring-library` + `backend.service` build-logic at the JVM plugin
-      `io.mcol.kotlin-behave` (keep kotest-assertions-core, which the plugin doesn't add). Verify one
-      app's `./gradlew test`.
+- [x] **P1 — Non-sharing mode.** `shareAcrossTargets` added; deps/features on the host test source set,
+      no commonTest sharing/dependsOn. All flag-dependent wiring in afterEvaluate (KMP realizes source
+      sets before `behave { }` runs). kotlin-dsl LV pinned to 2.0 for composite compile. Commit `263380f`.
+- [x] **P2 — bdd-sudoku-example.** Plugin from mavenLocal marker; runtime artifacts from source via
+      includeBuild substitution. Verified 45 scenarios. Commit `dfeef92`.
+- [x] **P3 — Tetris.** Same model (ios targets, BDD jvm-only). **Unblocked a pre-existing kotlin-behave
+      bug**: a @StepsMixin step with a `@Type`-converted param (`Item`) never matched (FQN vs simple
+      name) → false divergence across 8 features. Fixed in ksp (`e9aa158`) + repro test. Verified 101
+      tests. Commit `f66c735d`.
+- [x] **P4 — backend.** `backend.service` + `backend.spring-library` now apply `io.mcol.kotlin-behave`
+      (kotest-assertions-core kept — the plugin only wires the engine + runner). The JVM plugin's
+      `kotlin.jvm` apply is idempotent alongside Spring's: no clash, no divergence.
+      **Composite gotcha:** `mavenLocal()` in `build-logic`'s own settings/build repositories is NOT
+      enough — a composite resolves an included build's external transitive dependencies against the
+      **consuming** build's `pluginManagement.repositories`, so `backend/settings.gradle.kts` needs
+      `mavenLocal()` too (otherwise: "Could not find io.mcol.kotlin-behave.gradle.plugin").
+      Verified: tetris/word-trainer/sudoku `test` green, `backend testClasses` compiles all modules,
+      and cook-book (spring-service → spring-library, 23 features / Testcontainers) is **163/163 green,
+      byte-for-byte the pre-migration baseline**. Note the archetype modules (`modules/*`) have no test
+      sources yet, so spring-library's behave wiring is exercised through cook-book only.
 - [ ] **P5 — mobile.** Replace behave wiring in `base.feature` (and `common.app`) build-logic with the MP
       plugin, `behave { kspHostTarget = "desktop"; shareAcrossTargets = false }`. Highest risk (fragile
       composite; slow desktop build+test). Verify one feature module `:features:<x>:presentation:desktopTest`.
+      Watch for pre-existing divergence/@Type breakage across the 12 feature modules.
 
 ## Risks / watch-outs
 - Composite plugin resolution: adding `pluginManagement.includeBuild` while a top-level `includeBuild`
   of the same build remains → configuration hang. Replace, don't duplicate.
+- **`mavenLocal()` belongs in the CONSUMING build's `pluginManagement.repositories`.** When a
+  build-logic included build depends on the published plugin marker, Gradle resolves that external
+  transitive against the consumer's repositories, not build-logic's own (P4).
 - mobile/backend use fat `libs.kotlin.behave` (=`:core`) + separate annotations/kotest/ksp; the plugin
   adds the separate modules — keep versions/coordinates aligned so substitution still matches.
 - Backend modules already apply kotlin.jvm via Spring; the JVM plugin's `apply("kotlin.jvm")` is
