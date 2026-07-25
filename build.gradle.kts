@@ -69,6 +69,23 @@ subprojects {
     apply(plugin = "org.jetbrains.kotlinx.kover")
 }
 
+// --- JVM bytecode floor ---------------------------------------------------------------
+// Pin every JVM compilation to Java 21 instead of inheriting whatever JDK happens to run
+// the build. The IntelliJ plugin SHIPS :gherkin inside its distribution and loads :core /
+// :kotest in its test JVM, and IntelliJ runs on JBR 21 — so a build on a newer JDK (25
+// locally) silently emitted class-file v69 and every IDE feature that touched
+// MethodNameGenerator died with UnsupportedClassVersionError. Incremental compilation made
+// it worse: only the recompiled classes carried the newer version, so the breakage looked
+// random. jvmTarget (not jvmToolchain) so the build still runs on any modern JDK.
+subprojects {
+    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>().configureEach {
+        compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+    }
+    tasks.withType<JavaCompile>().configureEach {
+        options.release.set(21)
+    }
+}
+
 dependencies {
     kover(project(":gherkin"))
     kover(project(":core"))
