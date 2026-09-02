@@ -105,6 +105,10 @@ data class Scenario(
     val steps: List<Step>,
     val rows: List<Map<String, String>> = emptyList(),
     val tags: Set<String> = emptySet(),
+    /** Free-text lines between the `Scenario:`/`Scenario Outline:` heading and its first step. */
+    val description: String = "",
+    /** `#` comment lines immediately preceding this scenario's tags/heading, content without the `#`. */
+    val comments: List<String> = emptyList(),
 )
 
 data class Feature(
@@ -112,4 +116,8 @@ data class Feature(
     val background: Background? = null,
     val scenarios: List<Scenario>,
     val tags: Set<String> = emptySet(),
+    /** Free-text lines between the `Feature:` heading and its first tag/Background/Rule/Scenario. */
+    val description: String = "",
+    /** `#` comment lines immediately preceding the `Feature:` heading, content without the `#`. */
+    val comments: List<String> = emptyList(),
 )

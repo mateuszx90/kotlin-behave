@@ -693,4 +693,109 @@ class GherkinParserTest {
     }
 
     // endregion
+
+    // region description & comments -------------------------------------------
+
+    @Test
+    fun `free text after Feature becomes its description`() {
+        val input = """
+            Feature: Word list adapter
+
+              Explains what the adapter does,
+              across more than one line.
+
+              Scenario: basic
+                Given I have 5 words
+        """.trimIndent()
+        val feature = GherkinParser.parse(input)
+        assertEquals("Explains what the adapter does,\nacross more than one line.", feature.description)
+    }
+
+    @Test
+    fun `feature with no free text has an empty description`() {
+        val input = """
+            Feature: F
+
+              Scenario: S
+                Given a step
+        """.trimIndent()
+        assertEquals("", GherkinParser.parse(input).description)
+    }
+
+    @Test
+    fun `free text after Scenario becomes its own description, not the feature's`() {
+        val input = """
+            Feature: F
+
+              Scenario: basic
+                Explains this one scenario.
+                Given a step
+        """.trimIndent()
+        val feature = GherkinParser.parse(input)
+        assertEquals("", feature.description)
+        assertEquals("Explains this one scenario.", feature.scenarios[0].description)
+    }
+
+    @Test
+    fun `comments immediately above Feature are captured without the hash`() {
+        val input = """
+            # first line
+            # second line
+            Feature: F
+
+              Scenario: S
+                Given a step
+        """.trimIndent()
+        assertEquals(listOf("first line", "second line"), GherkinParser.parse(input).comments)
+    }
+
+    @Test
+    fun `comments immediately above a Scenario are captured on that scenario`() {
+        val input = """
+            Feature: F
+
+              # only this scenario's note
+              Scenario: S
+                Given a step
+        """.trimIndent()
+        val feature = GherkinParser.parse(input)
+        assertEquals(emptyList(), feature.comments)
+        assertEquals(listOf("only this scenario's note"), feature.scenarios[0].comments)
+    }
+
+    @Test
+    fun `comments above a tagged scenario attach through the tag line`() {
+        val input = """
+            Feature: F
+
+              # explains the tag below
+              @wip
+              Scenario: S
+                Given a step
+        """.trimIndent()
+        val scenario = GherkinParser.parse(input).scenarios[0]
+        assertEquals(listOf("explains the tag below"), scenario.comments)
+        assertEquals(setOf("@wip"), scenario.tags)
+    }
+
+    @Test
+    fun `an expanded outline scenario carries the outline's own description and comments`() {
+        val input = """
+            Feature: F
+
+              # about the outline
+              Scenario Outline: adding
+                Explains the outline.
+                Given I add <a> and <b>
+
+                Examples:
+                  | a | b |
+                  | 1 | 2 |
+        """.trimIndent()
+        val scenario = GherkinParser.parse(input).scenarios[0]
+        assertEquals("Explains the outline.", scenario.description)
+        assertEquals(listOf("about the outline"), scenario.comments)
+    }
+
+    // endregion
 }
