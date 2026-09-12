@@ -2,7 +2,7 @@ package io.mcol.behave.parser
 
 import io.mcol.behave.model.*
 
-object GherkinParser {
+public object GherkinParser {
 
     // Keyword synonyms (Gherkin spec): "Scenario Template:"≡"Scenario Outline:",
     // "Example:"≡"Scenario:", "Scenarios:"≡"Examples:". Kept as helpers so [parse] stays simple.
@@ -44,13 +44,16 @@ object GherkinParser {
         return DocString(content.joinToString("\n"), contentType, next)
     }
 
-    fun parse(input: String): Feature {
+    public fun parse(input: String): Feature {
         // Translate localized keywords (`# language:`) to canonical English first, so everything
         // below stays English-only. English input is returned unchanged by the translator.
         // Keep raw lines: comments/blank lines are skipped inline so they are NOT stripped from
         // inside a Doc String (where `#` and blank lines are literal content).
         val rawLines = io.mcol.behave.gherkin.GherkinI18n.toCanonical(input).lines()
+        return ParserState(rawLines).parse()
+    }
 
+    private class ParserState(val rawLines: List<String>) {
         var featureName = ""
         var featureTags = emptySet<String>()
         var background: Background? = null
@@ -65,6 +68,14 @@ object GherkinParser {
         var exampleTags = emptySet<String>()
         var inExamples = false
         var pendingTags = emptySet<String>()
+
+        // Comments and free-text descriptions are dropped by a runner but are the whole point for an
+        // editor, so they are captured here and attached to the element they belong to.
+        var pendingComments = mutableListOf<String>()
+        var featureComments = emptyList<String>()
+        var featureDescription = mutableListOf<String>()
+        var currentScenarioComments = emptyList<String>()
+        var currentScenarioDescription = mutableListOf<String>()
 
         // DataTable tracking: accumulate table rows for the most recently seen step
         var pendingStep: Step? = null
@@ -100,7 +111,15 @@ object GherkinParser {
             } else if (currentScenarioName != null && !isOutline) {
                 val finalTags = featureTags + inheritedRuleTags(inRule, ruleTags) + currentScenarioTags
                 val steps = if (inRule) ruleBackground + currentSteps else currentSteps.toList()
-                scenarios.add(Scenario(currentScenarioName!!, steps, tags = finalTags))
+                scenarios.add(
+                    Scenario(
+                        currentScenarioName!!,
+                        steps,
+                        tags = finalTags,
+                        description = currentScenarioDescription.joinToString("\n"),
+                        comments = currentScenarioComments,
+                    ),
+                )
             }
             collectingRuleBackground = false
             currentSteps = mutableListOf()
@@ -115,96 +134,160 @@ object GherkinParser {
 
         fun parseTableRow(line: String): List<String> = io.mcol.behave.gherkin.GherkinTable.splitRow(line)
 
-        var li = 0
-        while (li < rawLines.size) {
-            val line = rawLines[li].trim()
-            // A Doc String ("""... or ```...) attaches its content to the preceding step.
-            if (pendingStep != null && (line.startsWith("\"\"\"") || line.startsWith("```"))) {
-                val doc = extractDocString(rawLines, li)
-                pendingStep = pendingStep?.copy(docString = doc.content, docStringContentType = doc.contentType)
-                li = doc.nextIndex
-                continue
-            }
-            if (line.isEmpty() || line.startsWith("#")) {
+        fun parse(): Feature {
+            var li = 0
+            while (li < rawLines.size) {
+                val line = rawLines[li].trim()
+                // A Doc String ("""... or ```...) attaches its content to the preceding step.
+                if (pendingStep != null && (line.startsWith("\"\"\"") || line.startsWith("```"))) {
+                    val doc = extractDocString(rawLines, li)
+                    pendingStep = pendingStep?.copy(docString = doc.content, docStringContentType = doc.contentType)
+                    li = doc.nextIndex
+                    continue
+                }
+                if (line.startsWith("#")) {
+                    pendingComments.add(line.removePrefix("#").trim())
+                    li++
+                    continue
+                }
+                if (line.isEmpty()) {
+                    li++
+                    continue
+                }
+                when {
+                    line.startsWith("@") -> pendingTags = parseTags(line)
+                    line.startsWith("Feature:") -> handleFeature(line)
+                    isRuleStart(line) -> handleRule()
+                    line.startsWith("Background:") -> handleBackground()
+                    isOutlineStart(line) -> handleOutline(line)
+                    isScenarioStart(line) -> handleScenario(line)
+                    isExamplesStart(line) -> handleExamples()
+                    inExamples && line.startsWith("|") -> handleExamplesRow(line)
+                    else -> handleStepOrDescription(line)
+                }
                 li++
-                continue
             }
-            when {
-                line.startsWith("@") -> pendingTags = parseTags(line)
-                line.startsWith("Feature:") -> {
-                    featureTags = pendingTags
-                    pendingTags = emptySet()
-                    featureName = line.removePrefix("Feature:").trim()
-                }
-                isRuleStart(line) -> {
-                    flushScenario()
-                    inRule = true
-                    ruleBackground = emptyList()
-                    ruleTags = pendingTags
-                    pendingTags = emptySet()
-                }
-                line.startsWith("Background:") -> {
-                    flushScenario()
-                    isBackground = true
-                    collectingRuleBackground = inRule
-                    pendingTags = emptySet()
-                }
-                isOutlineStart(line) -> {
-                    flushScenario()
-                    currentScenarioTags = pendingTags
-                    pendingTags = emptySet()
-                    currentScenarioName = line.substringAfter(':').trim()
-                    isOutline = true
-                }
-                isScenarioStart(line) -> {
-                    flushScenario()
-                    currentScenarioTags = pendingTags
-                    pendingTags = emptySet()
-                    currentScenarioName = line.substringAfter(':').trim()
-                }
-                isExamplesStart(line) -> {
-                    flushPendingStep()
-                    exampleTags = pendingTags
-                    pendingTags = emptySet()
-                    inExamples = true
-                    // Each Examples block has its own header row — reset so a second block under the
-                    // same outline does not reuse the first block's headers (treating its header as data).
-                    exampleHeaders = listOf()
-                }
-                inExamples && line.startsWith("|") -> {
-                    val cells = parseTableRow(line)
-                    if (exampleHeaders.isEmpty()) {
-                        exampleHeaders = cells
-                    } else {
-                        val row = exampleHeaders.zip(cells).toMap()
-                        val resolvedSteps = currentSteps.map { step -> applyExampleRow(step, row) }
-                        val rowLabel = row.entries.joinToString(", ") { (k, v) -> "$k=$v" }
-                        val finalTags =
-                            featureTags + inheritedRuleTags(inRule, ruleTags) + currentScenarioTags + exampleTags
-                        val finalSteps = if (inRule) ruleBackground + resolvedSteps else resolvedSteps
-                        scenarios.add(Scenario("$currentScenarioName [$rowLabel]", finalSteps, listOf(row), finalTags))
-                    }
-                }
-                else -> {
-                    val kwText = stepKeyword(line)
-                    if (kwText != null) {
-                        flushPendingStep()
-                        pendingStep = Step(kwText.first, kwText.second)
-                    } else if (line.startsWith("|") && pendingStep != null && !inExamples) {
-                        val cells = parseTableRow(line)
-                        if (tableHeaders.isEmpty()) {
-                            tableHeaders = cells
-                        } else {
-                            tableRows.add(tableHeaders.zip(cells.map { if (it == "null") null else it }).toMap())
-                        }
-                    }
-                }
-            }
-            li++
-        }
-        flushScenario()
+            flushScenario()
 
-        return Feature(featureName, background, scenarios, featureTags)
+            return Feature(
+                name = featureName,
+                background = background,
+                scenarios = scenarios,
+                tags = featureTags,
+                description = featureDescription.joinToString("\n"),
+                comments = featureComments,
+            )
+        }
+
+        private fun handleFeature(line: String) {
+            featureTags = pendingTags
+            pendingTags = emptySet()
+            featureComments = pendingComments.toList()
+            pendingComments = mutableListOf()
+            featureName = line.removePrefix("Feature:").trim()
+        }
+
+        private fun handleRule() {
+            flushScenario()
+            inRule = true
+            ruleBackground = emptyList()
+            ruleTags = pendingTags
+            pendingTags = emptySet()
+        }
+
+        private fun handleBackground() {
+            flushScenario()
+            isBackground = true
+            collectingRuleBackground = inRule
+            pendingTags = emptySet()
+        }
+
+        private fun handleOutline(line: String) {
+            flushScenario()
+            currentScenarioTags = pendingTags
+            pendingTags = emptySet()
+            currentScenarioComments = pendingComments.toList()
+            pendingComments = mutableListOf()
+            currentScenarioDescription = mutableListOf()
+            currentScenarioName = line.substringAfter(':').trim()
+            isOutline = true
+        }
+
+        private fun handleScenario(line: String) {
+            flushScenario()
+            currentScenarioTags = pendingTags
+            pendingTags = emptySet()
+            currentScenarioComments = pendingComments.toList()
+            pendingComments = mutableListOf()
+            currentScenarioDescription = mutableListOf()
+            currentScenarioName = line.substringAfter(':').trim()
+        }
+
+        private fun handleExamples() {
+            flushPendingStep()
+            exampleTags = pendingTags
+            pendingTags = emptySet()
+            inExamples = true
+            // Each Examples block has its own header row — reset so a second block under the
+            // same outline does not reuse the first block's headers (treating its header as data).
+            exampleHeaders = listOf()
+        }
+
+        private fun handleExamplesRow(line: String) {
+            val cells = parseTableRow(line)
+            if (exampleHeaders.isEmpty()) {
+                exampleHeaders = cells
+            } else {
+                val row = exampleHeaders.zip(cells).toMap()
+                val resolvedSteps = currentSteps.map { step -> applyExampleRow(step, row) }
+                val rowLabel = row.entries.joinToString(", ") { (k, v) -> "$k=$v" }
+                val finalTags =
+                    featureTags + inheritedRuleTags(inRule, ruleTags) + currentScenarioTags + exampleTags
+                val finalSteps = if (inRule) ruleBackground + resolvedSteps else resolvedSteps
+                scenarios.add(
+                    Scenario(
+                        "$currentScenarioName [$rowLabel]",
+                        finalSteps,
+                        listOf(row),
+                        finalTags,
+                        description = currentScenarioDescription.joinToString("\n"),
+                        comments = currentScenarioComments,
+                    ),
+                )
+            }
+        }
+
+        private fun handleStepOrDescription(line: String) {
+            val kwText = stepKeyword(line)
+            if (kwText != null) {
+                flushPendingStep()
+                pendingStep = Step(kwText.first, kwText.second)
+            } else if (line.startsWith("|") && pendingStep != null && !inExamples) {
+                val cells = parseTableRow(line)
+                if (tableHeaders.isEmpty()) {
+                    tableHeaders = cells
+                } else {
+                    tableRows.add(tableHeaders.zip(cells.map { if (it == "null") null else it }).toMap())
+                }
+            } else if (currentSteps.isEmpty() && pendingStep == null) {
+                // Gherkin allows free text only between a heading and its first step, so once
+                // steps have started an unrecognised line is not description and is ignored.
+                //
+                // Description text also settles where any pending comments belong: a comment
+                // followed by description is about the block it sits in, not about the next
+                // scenario further down. Without this, `# note` above a feature's description
+                // would be attached to whichever scenario happened to come next.
+                if (currentScenarioName != null) {
+                    currentScenarioComments = currentScenarioComments + pendingComments
+                    pendingComments = mutableListOf()
+                    currentScenarioDescription.add(line)
+                } else if (featureName.isNotEmpty() && !isBackground) {
+                    featureComments = featureComments + pendingComments
+                    pendingComments = mutableListOf()
+                    featureDescription.add(line)
+                }
+            }
+        }
     }
 
     /** Tags a scenario inherits from its enclosing Rule — the Rule's own tags when inside one, else none. */
