@@ -43,7 +43,7 @@ class StepParametersTest {
     fun `an outline variable is VARIABLE and typed from the rows sharing this step's shape`() {
         val params = StepParameters.ofRows(
             "I add <a> and <b>",
-            listOf(mapOf("a" to "1", "b" to "2"), mapOf("a" to "5", "b" to "5"))
+            listOf(mapOf("a" to "1", "b" to "2"), mapOf("a" to "5", "b" to "5")),
         )
         val byName = params.associateBy { it.text }
         assertEquals(StepParameterKind.VARIABLE, byName.getValue("a").kind)
@@ -61,7 +61,7 @@ class StepParametersTest {
     fun `a quoted variable reference is named after the variable, not the surrounding quotes`() {
         val params = StepParameters.ofRows(
             """the file is "<path>"""",
-            listOf(mapOf("path" to "a.feature"))
+            listOf(mapOf("path" to "a.feature")),
         )
         assertEquals("path", params[0].text)
         assertEquals(StepParameterKind.QUOTED, params[0].kind)

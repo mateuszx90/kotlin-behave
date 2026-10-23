@@ -88,6 +88,5 @@ public object StepParameters {
         }
     }
 
-    private fun substitute(text: String, row: Map<String, String>): String =
-        row.entries.fold(text) { acc, (key, value) -> acc.replace("<$key>", value) }
+    private fun substitute(text: String, row: Map<String, String>): String = row.entries.fold(text) { acc, (key, value) -> acc.replace("<$key>", value) }
 }

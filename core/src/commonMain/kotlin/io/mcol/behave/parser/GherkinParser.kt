@@ -1,18 +1,16 @@
 package io.mcol.behave.parser
 
 import io.mcol.behave.model.*
+import io.mcol.behave.parser.GherkinLine.dataTableCells
+import io.mcol.behave.parser.GherkinLine.isDocStringFence
+import io.mcol.behave.parser.GherkinLine.isExamplesStart
+import io.mcol.behave.parser.GherkinLine.isOutlineStart
+import io.mcol.behave.parser.GherkinLine.isRuleStart
+import io.mcol.behave.parser.GherkinLine.isScenarioDeclaration
+import io.mcol.behave.parser.GherkinLine.parseTableRow
+import io.mcol.behave.parser.GherkinLine.parseTags
 
 object GherkinParser {
-
-    // Keyword synonyms (Gherkin spec): "Scenario Template:"≡"Scenario Outline:",
-    // "Example:"≡"Scenario:", "Scenarios:"≡"Examples:". Kept as helpers so [parse] stays simple.
-    private fun isOutlineStart(l: String) = l.startsWith("Scenario Outline:") || l.startsWith("Scenario Template:")
-
-    private fun isScenarioStart(l: String) = l.startsWith("Scenario:") || l.startsWith("Example:")
-
-    private fun isExamplesStart(l: String) = l.startsWith("Examples:") || l.startsWith("Scenarios:")
-
-    private fun isRuleStart(l: String) = l.startsWith("Rule:")
 
     /** Result of reading a Doc String: its de-indented [content], optional [contentType] declared
      *  after the opening fence (```json -> "json"), and [nextIndex] = the line after the close. */
@@ -92,8 +90,6 @@ object GherkinParser {
         var ruleBackground = listOf<Step>()
         var ruleTags = emptySet<String>() // tags on the current Rule:, inherited by its scenarios
 
-        fun parseTags(line: String): Set<String> = line.trim().split("\\s+".toRegex()).filter { it.startsWith("@") }.toSet()
-
         fun flushPendingStep() {
             pendingStep?.let { step ->
                 val final = if (tableRows.isNotEmpty()) step.copy(dataTable = DataTable(tableRows.toList())) else step
@@ -119,8 +115,8 @@ object GherkinParser {
                         steps,
                         tags = finalTags,
                         description = currentScenarioDescriptionLines.joinToString("\n").trim(),
-                        comments = currentScenarioComments
-                    )
+                        comments = currentScenarioComments,
+                    ),
                 )
             }
             collectingRuleBackground = false
@@ -136,13 +132,11 @@ object GherkinParser {
             inExamples = false
         }
 
-        fun parseTableRow(line: String): List<String> = io.mcol.behave.gherkin.GherkinTableSplitter.splitRow(line)
-
         var li = 0
         while (li < rawLines.size) {
             val line = rawLines[li].trim()
             // A Doc String ("""... or ```...) attaches its content to the preceding step.
-            if (pendingStep != null && (line.startsWith("\"\"\"") || line.startsWith("```"))) {
+            if (pendingStep != null && isDocStringFence(line)) {
                 val doc = extractDocString(rawLines, li)
                 pendingStep = pendingStep?.copy(docString = doc.content, docStringContentType = doc.contentType)
                 li = doc.nextIndex
@@ -187,23 +181,14 @@ object GherkinParser {
                     pendingComments = mutableListOf()
                     collectingDescriptionFor = null
                 }
-                isOutlineStart(line) -> {
+                isScenarioDeclaration(line) -> {
                     flushScenario()
                     currentScenarioTags = pendingTags
                     pendingTags = emptySet()
                     currentScenarioComments = pendingComments.toList()
                     pendingComments = mutableListOf()
                     currentScenarioName = line.substringAfter(':').trim()
-                    isOutline = true
-                    collectingDescriptionFor = DescTarget.SCENARIO
-                }
-                isScenarioStart(line) -> {
-                    flushScenario()
-                    currentScenarioTags = pendingTags
-                    pendingTags = emptySet()
-                    currentScenarioComments = pendingComments.toList()
-                    pendingComments = mutableListOf()
-                    currentScenarioName = line.substringAfter(':').trim()
+                    isOutline = isOutlineStart(line)
                     collectingDescriptionFor = DescTarget.SCENARIO
                 }
                 isExamplesStart(line) -> {
@@ -238,8 +223,8 @@ object GherkinParser {
                                 // only one heading in the file, and collapseOutlines-style tooling
                                 // (gherkin-studio) needs it on any one of the expanded instances.
                                 description = currentScenarioDescriptionLines.joinToString("\n").trim(),
-                                comments = currentScenarioComments
-                            )
+                                comments = currentScenarioComments,
+                            ),
                         )
                     }
                 }
@@ -250,21 +235,17 @@ object GherkinParser {
                         pendingStep = Step(kwText.first, kwText.second)
                         collectingDescriptionFor = null
                     } else if (line.startsWith("|") && pendingStep != null && !inExamples) {
-                        val cells = parseTableRow(line)
                         if (tableHeaders.isEmpty()) {
-                            tableHeaders = cells
+                            tableHeaders = parseTableRow(line)
                         } else {
-                            tableRows.add(tableHeaders.zip(cells.map { if (it == "null") null else it }).toMap())
+                            tableRows.add(tableHeaders.zip(dataTableCells(line)).toMap())
                         }
                     } else {
                         // Free text: belongs to whichever element is currently declaring itself, or
                         // is silently ignored (inside a Background/Rule body, which have no
                         // description field on the model — see Scenario/Feature's own doc comments).
-                        when (collectingDescriptionFor) {
-                            DescTarget.FEATURE -> featureDescriptionLines.add(line)
-                            DescTarget.SCENARIO -> currentScenarioDescriptionLines.add(line)
-                            null -> Unit
-                        }
+                        descriptionLinesFor(collectingDescriptionFor, featureDescriptionLines, currentScenarioDescriptionLines)
+                            ?.add(line)
                     }
                 }
             }
@@ -278,8 +259,18 @@ object GherkinParser {
             scenarios,
             featureTags,
             description = featureDescriptionLines.joinToString("\n").trim(),
-            comments = featureComments
+            comments = featureComments,
         )
+    }
+
+    private fun descriptionLinesFor(
+        target: DescTarget?,
+        featureLines: MutableList<String>,
+        scenarioLines: MutableList<String>,
+    ): MutableList<String>? = when (target) {
+        DescTarget.FEATURE -> featureLines
+        DescTarget.SCENARIO -> scenarioLines
+        null -> null
     }
 
     /** Tags a scenario inherits from its enclosing Rule — the Rule's own tags when inside one, else none. */
@@ -312,4 +303,29 @@ object GherkinParser {
         }
         return null
     }
+}
+
+/** Classifies and splits single trimmed Gherkin lines for [GherkinParser.parse]. */
+private object GherkinLine {
+    // Keyword synonyms (Gherkin spec): "Scenario Template:"≡"Scenario Outline:",
+    // "Example:"≡"Scenario:", "Scenarios:"≡"Examples:". Kept apart so [GherkinParser.parse] stays simple.
+    fun isOutlineStart(l: String) = l.startsWith("Scenario Outline:") || l.startsWith("Scenario Template:")
+
+    fun isScenarioStart(l: String) = l.startsWith("Scenario:") || l.startsWith("Example:")
+
+    // A plain Scenario and an Outline are declared identically; only `isOutline` tells them apart.
+    fun isScenarioDeclaration(l: String) = isOutlineStart(l) || isScenarioStart(l)
+
+    fun isExamplesStart(l: String) = l.startsWith("Examples:") || l.startsWith("Scenarios:")
+
+    fun isRuleStart(l: String) = l.startsWith("Rule:")
+
+    fun isDocStringFence(l: String) = l.startsWith("\"\"\"") || l.startsWith("```")
+
+    fun parseTags(line: String): Set<String> = line.trim().split("\\s+".toRegex()).filter { it.startsWith("@") }.toSet()
+
+    fun parseTableRow(line: String): List<String> = io.mcol.behave.gherkin.GherkinTableSplitter.splitRow(line)
+
+    /** A step DataTable cell spelled `null` is a null value, so a table can express an absent field. */
+    fun dataTableCells(line: String): List<String?> = parseTableRow(line).map { if (it == "null") null else it }
 }
