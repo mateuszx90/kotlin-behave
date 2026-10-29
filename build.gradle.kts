@@ -7,6 +7,8 @@ plugins {
     alias(libs.plugins.kotlin.multiplatform) apply false
     alias(libs.plugins.kotlin.jvm) apply false
     alias(libs.plugins.detekt)
+    alias(libs.plugins.dokka)
+    alias(libs.plugins.kover)
     alias(libs.plugins.spotless)
     alias(libs.plugins.license.report)
 }
@@ -56,6 +58,87 @@ spotless {
     }
 }
 
+// --- Code coverage (kotlinx-kover) ---------------------------------------------------
+// Every module gets the Kover plugin; it measures each one's JVM test task (KMP modules →
+// jvmTest, JVM modules → test). The root project is the AGGREGATOR: the `kover(project(...))`
+// dependencies below merge every module's coverage into one report, so
+// `./gradlew koverHtmlReport` (human) / `koverXmlReport` (CI) at the root emit a single
+// whole-library report under `build/reports/kover/`. Generated code and the example/demo
+// sources are filtered out so the numbers reflect the hand-written library only.
+subprojects {
+    apply(plugin = "org.jetbrains.kotlinx.kover")
+}
+
+// --- JVM bytecode floor ---------------------------------------------------------------
+// Pin every JVM compilation to Java 21 instead of inheriting whatever JDK happens to run
+// the build. The IntelliJ plugin SHIPS :gherkin inside its distribution and loads :core /
+// :kotest in its test JVM, and IntelliJ runs on JBR 21 — so a build on a newer JDK (25
+// locally) silently emitted class-file v69 and every IDE feature that touched
+// MethodNameGenerator died with UnsupportedClassVersionError. Incremental compilation made
+// it worse: only the recompiled classes carried the newer version, so the breakage looked
+// random. jvmTarget (not jvmToolchain) so the build still runs on any modern JDK.
+subprojects {
+    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>().configureEach {
+        compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+    }
+    tasks.withType<JavaCompile>().configureEach {
+        options.release.set(21)
+    }
+}
+
+dependencies {
+    kover(project(":gherkin"))
+    kover(project(":core"))
+    kover(project(":kotest"))
+    kover(project(":annotations"))
+    kover(project(":ksp"))
+    kover(project(":gradle-plugin"))
+    // examples are included so their BDD suites count toward the library's coverage; the
+    // example classes themselves are excluded from the denominator by the package filter below.
+    kover(project(":examples"))
+}
+
+kover {
+    reports {
+        filters {
+            excludes {
+                classes("io.mcol.behave.generated.*") // embedded .feature registry (generated)
+                classes("*StepsSpec", "*GherkinTest") // KSP-generated step runners
+                packages("io.mcol.behave.examples") // demo sources — exercise the lib, not covered themselves
+            }
+        }
+    }
+}
+
+// --- Public API discipline + docs (PUBLIC_API_PLAN.md) --------------------------------
+// The six PUBLISHED library modules (examples is demo code, excluded). Reused below for
+// explicit-API mode and Dokka aggregation.
+val libraryModules = listOf(":annotations", ":gherkin", ":core", ":kotest", ":ksp", ":gradle-plugin")
+
+configure(libraryModules.map { project(it) }) {
+    // T1 — Explicit API mode in WARNING mode: every implicitly-public declaration becomes a
+    // build warning (non-breaking). Flip to strict `explicitApi()` after the surface triage
+    // (PUBLIC_API_PLAN.md T3/T5). Both KMP and JVM extensions inherit explicitApiWarning().
+    plugins.withId("org.jetbrains.kotlin.multiplatform") {
+        extensions.configure<org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension> { explicitApiWarning() }
+    }
+    plugins.withId("org.jetbrains.kotlin.jvm") {
+        extensions.configure<org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension> { explicitApiWarning() }
+    }
+
+    // T2 — Dokka (DGPv2) per module; the root aggregates them (dokka(project(...)) below).
+    // reportUndocumented turns missing KDoc into warnings — the worklist for T4.
+    apply(plugin = "org.jetbrains.dokka")
+    extensions.configure<org.jetbrains.dokka.gradle.DokkaExtension> {
+        dokkaSourceSets.configureEach { reportUndocumented.set(true) }
+    }
+}
+
+// Root is the Dokka AGGREGATOR: `./gradlew dokkaGenerate` → one HTML site at build/dokka/html.
+dependencies {
+    libraryModules.forEach { dokka(project(it)) }
+}
+
 // CVE pin — opentelemetry-api ≤ 1.61.0 is vulnerable to unbounded memory / CPU
 // allocation during W3C Baggage parsing. The vuln is brought in transitively by
 // org.jetbrains.kotlin:swift-export-embeddable (iOS targets). Kotlin's own roadmap
@@ -79,22 +162,6 @@ allprojects {
     tasks.withType<Test>().configureEach {
         outputs.upToDateWhen { false }
     }
-}
-
-tasks.register("installGitHooks") {
-    description = "Configures git to use .githooks/ directory"
-    doLast {
-        val exitCode =
-            ProcessBuilder("git", "config", "core.hooksPath", ".githooks")
-                .redirectErrorStream(true)
-                .start()
-                .waitFor()
-        check(exitCode == 0) { "git config core.hooksPath failed (exit $exitCode)" }
-    }
-}
-
-tasks.named("prepareKotlinBuildScriptModel") {
-    dependsOn("installGitHooks")
 }
 
 // Feature-file embedding — shared across modules whose tests need to read .feature files
