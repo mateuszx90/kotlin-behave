@@ -6,19 +6,41 @@ import kotlin.reflect.KClass
  * Marks a class as a Gherkin step definitions implementation for the given feature file.
  * KSP will generate an interface [ClassName]Spec with one method per unique step.
  *
+ * On an **abstract** class — the step bodies written once in a shared source set such as
+ * `commonTest`, which cannot see a target's generated spec — KSP also generates the concrete
+ * `[ClassName]Impl : [ClassName](), [ClassName]Spec` in every test compilation, so no class has to
+ * be written per target. Limit the source sets a feature runs in with the Gradle plugin's
+ * `behave { feature(path, "androidInstrumentedTest", ...) }`.
+ *
  * @param path Path to the .feature file, relative to [behave.featureDir] KSP option
  *             (default: "src/commonTest/resources").
  * @param generateTest When true (default), KSP also generates a `val generatedXxxSteps`
  *                     instance and a Kotest `FreeSpec` test class. Set to false when you
  *                     need custom wiring (e.g. `parameterType()` registration, hooks, or
  *                     tag filtering).
+ * @param typeTableGeneration When true, KSP auto-generates TypedTable classes for this
+ *                           feature's data tables. When false, tables use generic GherkinTable.
+ *                           When USE_GLOBAL (-1, default), uses the project-wide setting
+ *                           from `build.gradle.kts` (behave.typeTableGeneration).
+ * @param typeTableValidateUnknownColumns When true, rejects data tables with columns not
+ *                                       in the TypedTable schema. When false, allows extra
+ *                                       columns (ignored). When USE_GLOBAL (-1, default),
+ *                                       uses the project-wide setting.
  */
 @Target(AnnotationTarget.CLASS)
 @Retention(AnnotationRetention.SOURCE)
-annotation class BehaveFeature(
+public annotation class BehaveFeature(
     val path: String,
     val generateTest: Boolean = true,
+    val typeTableGeneration: Int = USE_GLOBAL,
+    val typeTableValidateUnknownColumns: Int = USE_GLOBAL,
 )
+
+/**
+ * Sentinel value for "use global project setting" in @BehaveFeature.
+ * When a flag is set to this value, KSP uses the corresponding `build.gradle.kts` setting.
+ */
+public const val USE_GLOBAL: Int = -1
 
 /**
  * Re-runs a failing scenario up to [times] additional attempts before reporting it as failed.
@@ -41,7 +63,7 @@ annotation class BehaveFeature(
  */
 @Target(AnnotationTarget.CLASS)
 @Retention(AnnotationRetention.SOURCE)
-annotation class Retry(
+public annotation class Retry(
     val times: Int = 1,
 )
 
@@ -60,7 +82,7 @@ annotation class Retry(
 @Target(AnnotationTarget.CLASS)
 @Repeatable
 @Retention(AnnotationRetention.SOURCE)
-annotation class BehaveType(
+public annotation class BehaveType(
     val placeholder: String = "",
     val type: KClass<*>,
     val fields: Array<String> = [],
@@ -92,7 +114,7 @@ annotation class BehaveType(
  */
 @Target(AnnotationTarget.CLASS)
 @Retention(AnnotationRetention.BINARY)
-annotation class StepsMixin
+public annotation class StepsMixin
 
 /**
  * Marks a step override that is **intentionally divergent** from a same-named step
@@ -124,7 +146,7 @@ annotation class StepsMixin
  */
 @Target(AnnotationTarget.FUNCTION)
 @Retention(AnnotationRetention.BINARY)
-annotation class DivergentStep
+public annotation class DivergentStep
 
 /**
  * Marks a parameter for lossy type casting in generated step definitions.
@@ -137,7 +159,7 @@ annotation class DivergentStep
  */
 @Target(AnnotationTarget.VALUE_PARAMETER)
 @Retention(AnnotationRetention.SOURCE)
-annotation class BehaveCast(
+public annotation class BehaveCast(
     val lossy: Boolean = true,
 )
 
@@ -173,7 +195,7 @@ annotation class BehaveCast(
  */
 @Target(AnnotationTarget.VALUE_PARAMETER)
 @Retention(AnnotationRetention.SOURCE)
-annotation class Type(
+public annotation class Type(
     val type: KClass<*>,
 )
 
@@ -199,4 +221,25 @@ annotation class Type(
  */
 @Target(AnnotationTarget.FUNCTION)
 @Retention(AnnotationRetention.SOURCE)
-annotation class TypeConverter
+public annotation class TypeConverter
+
+/**
+ * Asks for a list of every step table of this compilation: for a class `Tool`, KSP generates
+ * `object ToolStepIndex { val tables: List<StepTable<*>> }` in the class's package.
+ *
+ * For tools that take steps one at a time on a running system (`StepDefinitions.runStep`) and have
+ * to find the definition a step means among all features. Tests need no index.
+ *
+ * ```kotlin
+ * @StepIndex
+ * object ConsoleSession {
+ *     fun find(step: Step) = ConsoleSessionStepIndex.tables.filter { it.definitions.matching(step).isNotEmpty() }
+ * }
+ * ```
+ *
+ * Listed are the `@BehaveFeature` classes that run in the compilation. One with
+ * `generateTest = false` is listed when it implements its spec and can be made without values.
+ */
+@Target(AnnotationTarget.CLASS)
+@Retention(AnnotationRetention.SOURCE)
+public annotation class StepIndex

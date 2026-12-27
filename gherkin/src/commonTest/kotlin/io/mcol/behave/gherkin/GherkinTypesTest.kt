@@ -96,6 +96,15 @@ class GherkinTypesTest {
     }
 
     @Test
+    fun `inferType types a value only by a spelling the runtime matcher accepts`() {
+        assertEquals("Double", GherkinTypes.inferType(listOf(".5", "+1.5", "1e3", "-2.5E-1")))
+        assertEquals("Double", GherkinTypes.inferType(listOf("+5", "+7")))
+        for (text in listOf("NaN", "Infinity", "5d", "5f", "1,5", "0x10", "1_000")) {
+            assertEquals(null, GherkinTypes.inferType(listOf(text)), text)
+        }
+    }
+
+    @Test
     fun `inferType returns the unified type or null for value lists`() {
         assertEquals("Int", GherkinTypes.inferType(listOf("1", "2", "3")))
         assertEquals("Boolean", GherkinTypes.inferType(listOf("true", "false")))

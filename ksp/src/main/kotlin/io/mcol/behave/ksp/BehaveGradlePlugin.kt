@@ -3,7 +3,12 @@ package io.mcol.behave.ksp
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 
-class BehaveGradlePlugin : Plugin<Project> {
+/**
+ * Registers the feature directory as a KSP task input so a `.feature` change re-triggers code
+ * generation. Applied for consumers by the `io.mcol.kotlin-behave` convention plugin; there is no
+ * need to apply it by hand.
+ */
+public class BehaveGradlePlugin : Plugin<Project> {
     override fun apply(project: Project) {
         project.afterEvaluate {
             val featureDir = project.findProperty("behave.featureDir") as? String

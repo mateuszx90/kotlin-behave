@@ -1,1 +1,2 @@
 io.mcol.behave.ksp.BehaveProcessorProvider
+io.mcol.behave.ksp.TypedTableProcessorProvider

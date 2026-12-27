@@ -33,6 +33,7 @@ detekt {
     source.setFrom(
         fileTree("core/src") { include("**/*.kt") },
         fileTree("kotest/src") { include("**/*.kt") },
+        fileTree("junit4/src") { include("**/*.kt") },
         fileTree("annotations/src") { include("**/*.kt") },
         fileTree("ksp/src") { include("**/*.kt") },
     )
@@ -90,6 +91,7 @@ dependencies {
     kover(project(":gherkin"))
     kover(project(":core"))
     kover(project(":kotest"))
+    kover(project(":junit4"))
     kover(project(":annotations"))
     kover(project(":ksp"))
     kover(project(":gradle-plugin"))
@@ -110,15 +112,15 @@ kover {
     }
 }
 
-// --- Public API discipline + docs (PUBLIC_API_PLAN.md) --------------------------------
-// The six PUBLISHED library modules (examples is demo code, excluded). Reused below for
+// --- Public API discipline + docs --------------------------------
+// The seven PUBLISHED library modules (examples is demo code, excluded). Reused below for
 // explicit-API mode and Dokka aggregation.
-val libraryModules = listOf(":annotations", ":gherkin", ":core", ":kotest", ":ksp", ":gradle-plugin")
+val libraryModules = listOf(":annotations", ":gherkin", ":core", ":kotest", ":junit4", ":ksp", ":gradle-plugin")
 
 configure(libraryModules.map { project(it) }) {
     // T1 — Explicit API mode in WARNING mode: every implicitly-public declaration becomes a
     // build warning (non-breaking). Flip to strict `explicitApi()` after the surface triage
-    // (PUBLIC_API_PLAN.md T3/T5). Both KMP and JVM extensions inherit explicitApiWarning().
+    // Both KMP and JVM extensions inherit explicitApiWarning().
     plugins.withId("org.jetbrains.kotlin.multiplatform") {
         extensions.configure<org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension> { explicitApiWarning() }
     }
@@ -162,6 +164,30 @@ allprojects {
     tasks.withType<Test>().configureEach {
         outputs.upToDateWhen { false }
     }
+}
+
+tasks.register("installGitHooks") {
+    description = "Configures git to use .githooks/ directory"
+    // Capture at configuration time so the doLast body doesn't touch `project` (config-cache safe).
+    val gitRoot = rootDir
+    doLast {
+        // .directory(gitRoot) is LOAD-BEARING. Without it the ProcessBuilder inherits the Gradle
+        // daemon's cwd. As an included build of another repository, with a daemon started there, that
+        // pointed the OTHER repository's core.hooksPath at a `.githooks` directory that only exists
+        // here. Git silently ignores a missing hooks dir, so that repository's own hooks stopped
+        // running without any error. Always configure THIS repository.
+        val exitCode =
+            ProcessBuilder("git", "config", "core.hooksPath", ".githooks")
+                .directory(gitRoot)
+                .redirectErrorStream(true)
+                .start()
+                .waitFor()
+        check(exitCode == 0) { "git config core.hooksPath failed (exit $exitCode)" }
+    }
+}
+
+tasks.named("prepareKotlinBuildScriptModel") {
+    dependsOn("installGitHooks")
 }
 
 // Feature-file embedding — shared across modules whose tests need to read .feature files

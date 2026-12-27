@@ -10,6 +10,9 @@ import com.squareup.kotlinpoet.ParameterizedTypeName.Companion.parameterizedBy
 import com.squareup.kotlinpoet.PropertySpec
 import com.squareup.kotlinpoet.TypeName
 import com.squareup.kotlinpoet.TypeSpec
+import io.mcol.behave.gherkin.ScenarioTestNames
+import io.mcol.behave.gherkin.StepExpressions
+import io.mcol.behave.gherkin.StepSignature
 
 /**
  * Generates Kotlin source text for the step definitions interface.
@@ -59,12 +62,45 @@ internal object CodeGenerator {
         val shouldEmit: Boolean = true, // false for user-defined types that already exist
     )
 
+    /** Which test framework the generated `*GherkinTest` class targets. */
+    enum class TestRunner(val optionValue: String) {
+        /** Kotest `FreeSpec` — the default; JVM, JS and native targets. */
+        KOTEST("kotest"),
+
+        /** JUnit 4 `@RunWith` class — Android instrumentation and other JUnit-4-only runtimes. */
+        JUNIT4("junit4"),
+
+        /** One `kotlin.test` `@Test` per scenario — Kotlin/Native targets (iOS simulator, macOS, Linux). */
+        KOTLIN_TEST("kotlin-test"),
+        ;
+
+        companion object {
+            /** Parses the `behave.runner` processor option; `null`/blank → [KOTEST]. */
+            fun parse(value: String?): TestRunner? = when (value?.trim()?.lowercase()) {
+                null, "" -> KOTEST
+                else -> entries.firstOrNull { it.optionValue == value.trim().lowercase() }
+            }
+        }
+    }
+
     data class GeneratedInterface(
         val packageName: String,
         val interfaceName: String, // e.g. "LoginStepsSpec"
-        val implementingClassName: String, // e.g. "LoginSteps"
+        val implementingClassName: String, // e.g. "LoginSteps"; "LoginStepsImpl" for the generated anchor of an abstract class
         val featurePath: String, // e.g. "features/login.feature"
         val generateTest: Boolean, // when false, skip val + test class generation
+        val testRunner: TestRunner = TestRunner.KOTEST, // which *GherkinTest flavour to emit
+        // Raw .feature text, embedded into the generated test so it self-registers into
+        // FeatureRegistry and loads on every platform — including browser JS and wasmJs, which have
+        // no resource access — with no install() boilerplate. Null only when the Kotest flavour was
+        // told not to embed (behave.embedFeatures=false): the runtime readResource finds it then.
+        val featureText: String? = null,
+        val scenarioNames: List<String> = emptyList(), // kotlin-test flavour: one @Test per scenario, in Feature.scenarios order
+        val xcTestEntry: Boolean = false, // kotlin-test flavour: also emit the public `<Base>XCTestEntry` a generated Swift XCTest class calls
+        // The @BehaveFeature class when it is abstract (step bodies in a shared source set such as
+        // `commonTest`): a concrete `implementingClassName : anchorOf(), interfaceName` is emitted
+        // in this compilation, so no per-target class has to be written by hand.
+        val anchorOf: String? = null,
         val retries: Int = 0, // @Retry(times): extra attempts for a failing scenario; 0 disables
         val hasScenarioRunner: Boolean, // when true, generate per-scenario runner variant
         val hasBeforeScenario: Boolean, // when true, register Before hook delegating to BeforeScenario
@@ -77,32 +113,77 @@ internal object CodeGenerator {
         // Generated method names that come from a mixin. Skipped in the abstract block but
         // still routed in the steps {} companion (the inherited method is called instead).
         val inheritedMethodNames: Set<String> = emptyList<String>().toSet(),
+        // Method name → fully-qualified @StepsMixin whose body runs. Not in it: a mixin step the
+        // class overrides, which is the class's own.
+        val bodyInMixin: Map<String, String> = emptyMap(),
     )
 
-    fun render(iface: GeneratedInterface): String {
-        val fileBuilder = FileSpec.builder(iface.packageName, iface.interfaceName)
+    /** One file with everything: the spec (rows, interface, dispatch) and the binding (anchor, steps val, test class). */
+    fun render(iface: GeneratedInterface): String = render(iface, spec = true, binding = true)
+
+    /**
+     * The target-independent half — row classes and the `*StepsSpec` interface with its
+     * `steps { }` companion. Identical for every compilation of a multiplatform module, so the
+     * Gradle plugin has one compilation write it into a shared `commonTest` source directory.
+     */
+    fun renderSharedSpec(iface: GeneratedInterface): String = render(iface, spec = true, binding = false)
+
+    /**
+     * The per-compilation half — the anchor of an abstract class, the generated steps `val` and
+     * the test class in this compilation's flavour. Empty when there is nothing to emit.
+     */
+    fun renderBinding(iface: GeneratedInterface): String {
+        if (iface.anchorOf == null && !iface.generateTest) return ""
+        return render(iface, spec = false, binding = true)
+    }
+
+    /** File name of [renderBinding]'s output; the spec keeps the interface's name. */
+    fun bindingFileName(iface: GeneratedInterface): String = "${iface.interfaceName}Binding"
+
+    private fun render(iface: GeneratedInterface, spec: Boolean, binding: Boolean): String {
+        val fileName = if (spec) iface.interfaceName else bindingFileName(iface)
+        val fileBuilder = FileSpec.builder(iface.packageName, fileName)
             .addFileComment("Generated by kotlin-behave KSP — do not edit")
-            .addImport("io.kotest.core.spec.style", "FreeSpec")
-            .addImport("io.mcol.behave.kotest", "gherkin")
-        if (iface.hasScenarioRunner) {
+        // The spec's dispatch is emitted with fully-qualified names; only the binding's literal
+        // source (hooks, test class) relies on imports.
+        if (binding && iface.generateTest) {
+            when (iface.testRunner) {
+                TestRunner.KOTEST ->
+                    fileBuilder
+                        .addImport("io.kotest.core.spec.style", "FreeSpec")
+                        .addImport("io.mcol.behave.kotest", "gherkin")
+                TestRunner.JUNIT4 ->
+                    fileBuilder
+                        .addImport("org.junit.runner", "RunWith")
+                        .addImport("io.mcol.behave.junit4", "GherkinJUnit4Runner", "GherkinJUnit4Test")
+                TestRunner.KOTLIN_TEST ->
+                    fileBuilder
+                        .addImport("kotlin.test", "Test")
+                        .addImport("io.mcol.behave.runner", "GherkinScenarioTests")
+            }
+        }
+        if (binding && iface.hasScenarioRunner) {
             fileBuilder.addImport("io.mcol.behave.steps", "ScenarioRunner")
         }
-        if (iface.hasBeforeScenario) {
+        if (binding && iface.hasBeforeScenario) {
             fileBuilder.addImport("io.mcol.behave.steps", "BeforeScenario")
         }
-        if (iface.hasAfterScenario) {
+        if (binding && iface.hasAfterScenario) {
             fileBuilder.addImport("io.mcol.behave.steps", "AfterScenario")
             fileBuilder.addImport("io.mcol.behave.steps", "ScenarioInfo")
         }
 
-        // Row classes first (only emit auto-generated ones, not user-defined)
-        for (row in iface.rowClasses.filter { it.shouldEmit }) {
-            fileBuilder.addType(buildRowClass(row, iface.packageName))
+        if (spec) {
+            // Row classes first (only emit auto-generated ones, not user-defined)
+            for (row in iface.rowClasses.filter { it.shouldEmit }) {
+                fileBuilder.addType(buildRowClass(row, iface.packageName))
+            }
+            fileBuilder.addType(buildSpecInterface(iface))
         }
 
-        fileBuilder.addType(buildSpecInterface(iface))
-
-        val fileText = fileBuilder.build().toString()
+        var fileText = fileBuilder.build().toString()
+        if (!binding) return fileText
+        fileText += buildAnchor(iface)
         if (!iface.generateTest) return fileText
 
         // The generated top-level `val` and the Kotest `*GherkinTest` class are appended as
@@ -117,6 +198,19 @@ internal object CodeGenerator {
             append(buildGeneratedStepsAndTest(iface))
         }
     }
+
+    /** The concrete class of an abstract @BehaveFeature class, or nothing for a concrete one. */
+    private fun buildAnchor(iface: GeneratedInterface): String {
+        val base = iface.anchorOf ?: return ""
+        return buildString {
+            appendLine()
+            appendLine("/** [$base]'s step bodies bound to this compilation's [${iface.interfaceName}]. */")
+            appendLine("class ${iface.implementingClassName} : $base(), ${iface.interfaceName}")
+        }
+    }
+
+    /** Names the generated test class, steps `val` and XCTest entry: the @BehaveFeature class minus `Steps`. */
+    private fun baseNameOf(iface: GeneratedInterface): String = (iface.anchorOf ?: iface.implementingClassName).removeSuffix("Steps")
 
     private fun buildRowClass(row: GeneratedRowClass, defaultPackage: String): TypeSpec {
         val ctor = FunSpec.constructorBuilder()
@@ -182,15 +276,17 @@ internal object CodeGenerator {
         val body = StringBuilder()
         body.appendLine("return io.mcol.behave.steps.steps(factory) {")
         for (step in iface.steps) {
-            val keyword = step.originalKeyword
+            val keyword = declaredKeyword(step, iface)
             val widenedExpr = widenStepExpression(step.stepExpression, step.castParams, step.params)
-            val expr = widenedExpr.replace("\"", "\\\"")
+            // A Kotlin string literal: the matcher's escapes (`4\.6`) need their backslash doubled, or the build fails
+            // with "Unsupported escape sequence" — and a `$` must not start a template.
+            val expr = widenedExpr.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")
             if (step.params.isEmpty() && !step.hasDocString) {
                 body.appendLine("    $keyword(\"$expr\") { ctx.${step.methodName}() }")
             } else if (step.params.isEmpty()) {
                 body.appendLine("    $keyword(\"$expr\") { params -> ctx.${step.methodName}(params.docString ?: \"\") }")
             } else {
-                renderStepCall(body, step, iface.rowClasses, expr)
+                renderStepCall(body, step, iface.rowClasses, keyword, expr)
             }
         }
         body.appendLine("}")
@@ -198,12 +294,58 @@ internal object CodeGenerator {
         return CodeBlock.of("%L", body.toString())
     }
 
+    /** `step("iOpen(string: String)").When`: the registering call, with what the table says about the step. */
+    private fun declaredKeyword(step: GeneratedStep, iface: GeneratedInterface): String {
+        val skippedIndices = consumedConverterIndices(step)
+        val parameters = step.params.mapIndexedNotNull { idx, param ->
+            val type = step.typeConversions[idx] ?: step.typeConverters[idx]?.returnType ?: param.typeName
+            StepSignature.Parameter(param.name, type.replace(PACKAGE_OF_A_TYPE, "")).takeIf { idx !in skippedIndices }
+        }
+        val docString = listOfNotNull(StepSignature.Parameter("docString", "String").takeIf { step.hasDocString })
+        val signature = escapeStringLiteral(StepSignature.render(step.methodName, parameters + docString))
+        val mixin = iface.bodyInMixin[step.methodName]?.let { ", $it::class" }.orEmpty()
+        return "step(\"$signature\"$mixin).${step.originalKeyword}"
+    }
+
+    private val PACKAGE_OF_A_TYPE = Regex("""(\w+\.)+(?=\w)""")
+
+    /** One table of an index: the @BehaveFeature class (or its generated anchor), its spec and its generated definitions. */
+    data class IndexedTable(val stepsClass: String, val spec: String, val definitions: String)
+
+    fun indexedTableOf(iface: GeneratedInterface): IndexedTable {
+        val prefix = if (iface.packageName.isEmpty()) "" else "${iface.packageName}."
+        val stepsClass = prefix + iface.implementingClassName
+        // A class whose runner is written by hand has no generated definitions; its table is made from the spec.
+        val definitions = if (iface.generateTest) "${prefix}generated${baseNameOf(iface)}Steps" else "${specFqn(iface)}.steps { $stepsClass() }"
+        return IndexedTable(stepsClass, specFqn(iface), definitions)
+    }
+
+    /** The object with every table that a `@StepIndex` class asks for. */
+    fun renderIndex(packageName: String, objectName: String, tables: List<IndexedTable>): String = buildString {
+        appendLine("// Generated by kotlin-behave KSP — do not edit")
+        if (packageName.isNotEmpty()) appendLine("package $packageName\n")
+        appendLine("import io.mcol.behave.steps.StepTable\n")
+        appendLine("/** The step tables of all @BehaveFeature classes of this compilation. */")
+        appendLine("public object $objectName {")
+        // In parts: a JVM method has a size limit that some hundred features in one list would come near.
+        val parts = tables.chunked(TABLES_PER_FUNCTION)
+        appendLine("    public val tables: List<StepTable<*>> = listOf<List<StepTable<*>>>(${parts.indices.joinToString { "part$it()" }}).flatten()")
+        parts.forEachIndexed { index, part ->
+            appendLine("\n    private fun part$index(): List<StepTable<*>> = listOf(")
+            part.forEach { appendLine("        StepTable(${it.stepsClass}::class, ${it.spec}::class) { ${it.definitions} },") }
+            appendLine("    )")
+        }
+        appendLine("}")
+    }
+
+    private const val TABLES_PER_FUNCTION = 100
+
     /**
      * Emit the generated top-level `val` (the step-definitions instance) and the Kotest
      * `*GherkinTest` class as literal source. Only called when `generateTest` is true.
      */
     private fun buildGeneratedStepsAndTest(iface: GeneratedInterface): String {
-        val baseName = iface.implementingClassName.removeSuffix("Steps")
+        val baseName = baseNameOf(iface)
         val stepsVarName = "generated${baseName}Steps"
         val out = StringBuilder()
 
@@ -223,11 +365,35 @@ internal object CodeGenerator {
         }
         out.appendLine()
 
-        // Generated Kotest FreeSpec test class
         val testClassName = "${baseName}GherkinTest"
         val escapedPath = iface.featurePath.replace("\"", "\\\"")
+        when (iface.testRunner) {
+            TestRunner.KOTEST -> appendKotestTest(out, iface, testClassName, stepsVarName, escapedPath)
+            TestRunner.JUNIT4 -> appendJUnit4Test(out, iface, testClassName, stepsVarName, escapedPath, baseName)
+            TestRunner.KOTLIN_TEST -> appendKotlinTestTest(out, iface, testClassName, stepsVarName, escapedPath, baseName)
+        }
+        return out.toString()
+    }
+
+    /**
+     * Kotest `FreeSpec` flavour — one `gherkin(...)` call, per-scenario runner when the class asks
+     * for it. Unless embedding is switched off the spec registers the feature source in
+     * `FeatureRegistry` first, so `loadFeature` never touches the file system — a browser or wasm
+     * test has no classpath and no working directory, and a module may compile one generated test
+     * for every target (`behave { shareAcrossTargets }`).
+     */
+    private fun appendKotestTest(
+        out: StringBuilder,
+        iface: GeneratedInterface,
+        testClassName: String,
+        stepsVarName: String,
+        escapedPath: String,
+    ) {
         val retriesArg = if (iface.retries > 0) ", retries = ${iface.retries}" else ""
         out.appendLine("class $testClassName : FreeSpec({")
+        iface.featureText?.let { text ->
+            out.appendLine("    io.mcol.behave.runner.FeatureRegistry.register(\"$escapedPath\", \"${escapeStringLiteral(text)}\")")
+        }
         if (iface.hasScenarioRunner) {
             out.appendLine("    gherkin(\"$escapedPath\", $stepsVarName$retriesArg) { ctx, run ->")
             out.appendLine("        (ctx as ScenarioRunner).runScenario(ctx, run)")
@@ -236,7 +402,155 @@ internal object CodeGenerator {
             out.appendLine("    gherkin(\"$escapedPath\", $stepsVarName$retriesArg)")
         }
         out.appendLine("})")
+    }
+
+    /**
+     * JUnit 4 flavour — a `@RunWith(GherkinJUnit4Runner::class)` subclass of `GherkinJUnit4Test`.
+     * The feature source is embedded as a file-private string so the runner resolves it through
+     * `FeatureRegistry` instead of the classpath, which an instrumented test APK does not offer.
+     */
+    private fun appendJUnit4Test(
+        out: StringBuilder,
+        iface: GeneratedInterface,
+        testClassName: String,
+        stepsVarName: String,
+        escapedPath: String,
+        baseName: String,
+    ) {
+        val featureTextVar = featureTextVarName(baseName)
+        iface.featureText?.let { appendFeatureTextVal(out, featureTextVar, it) }
+        out.appendLine("@RunWith(GherkinJUnit4Runner::class)")
+        out.appendLine("class $testClassName : GherkinJUnit4Test<${iface.interfaceName}>(")
+        out.appendLine("    path = \"$escapedPath\",")
+        out.appendLine("    steps = $stepsVarName,")
+        if (iface.retries > 0) out.appendLine("    retries = ${iface.retries},")
+        if (iface.featureText != null) out.appendLine("    featureText = $featureTextVar,")
+        if (iface.hasScenarioRunner) {
+            out.appendLine("    runScenario = { ctx, run -> (ctx as ScenarioRunner).runScenario(ctx, run) },")
+        }
+        out.appendLine(")")
+    }
+
+    /**
+     * kotlin.test flavour — a `GherkinScenarioTests` holder plus a class with one `@Test` per
+     * scenario, each running its scenario by index. The feature source is always embedded: a
+     * Kotlin/Native test binary has no classpath and no reliable working directory.
+     */
+    private fun appendKotlinTestTest(
+        out: StringBuilder,
+        iface: GeneratedInterface,
+        testClassName: String,
+        stepsVarName: String,
+        escapedPath: String,
+        baseName: String,
+    ) {
+        val featureTextVar = featureTextVarName(baseName)
+        iface.featureText?.let { appendFeatureTextVal(out, featureTextVar, it) }
+        val scenariosVar = "${baseName.replaceFirstChar { it.lowercase() }}Scenarios"
+        // `internal`, not `private`: a hand-written entry point in the same module (e.g. one an
+        // XCTest bundle calls into) can drive the same scenarios without the @Test wrapper.
+        out.appendLine("internal val $scenariosVar = GherkinScenarioTests(")
+        out.appendLine("    path = \"$escapedPath\",")
+        out.appendLine("    steps = $stepsVarName,")
+        if (iface.retries > 0) out.appendLine("    retries = ${iface.retries},")
+        if (iface.featureText != null) out.appendLine("    featureText = $featureTextVar,")
+        if (iface.hasScenarioRunner) {
+            out.appendLine("    runScenario = { ctx, run -> (ctx as ScenarioRunner).runScenario(ctx, run) },")
+        }
+        out.appendLine(")")
+        out.appendLine()
+        // `internal`: the test functions carry backticked scenario names with spaces, which are
+        // fine for kotlin.test but not for the Objective-C header of a framework built from the
+        // test compilation (e.g. for an XCUITest bundle) — public declarations are exported.
+        out.appendLine("internal class $testClassName {")
+        val usedNames = mutableSetOf<String>()
+        iface.scenarioNames.forEachIndexed { index, name ->
+            val methodName = testMethodName(name, usedNames)
+            if (index > 0) out.appendLine()
+            out.appendLine("    @Test")
+            out.appendLine("    fun `$methodName`() = $scenariosVar.runScenarioBlocking($index, \"${escapeStringLiteral(name)}\")")
+        }
+        out.appendLine("}")
+        if (iface.xcTestEntry) {
+            out.appendLine()
+            out.appendLine("/** What the generated `${baseName}GherkinTests.swift` calls: exported to Swift by a framework built from this compilation. */")
+            out.appendLine("object ${baseName}XCTestEntry {")
+            out.appendLine("    fun scenarioNames(): List<String> = $scenariosVar.feature.scenarios.map { it.name }")
+            out.appendLine()
+            out.appendLine("    @kotlin.Throws(Throwable::class)")
+            out.appendLine("    fun runScenario(index: Int) {")
+            out.appendLine("        $scenariosVar.runScenarioBlocking(index, $scenariosVar.feature.scenarios[index].name)")
+            out.appendLine("    }")
+            out.appendLine("}")
+        }
+    }
+
+    /**
+     * The Swift side of an XCUITest run: one `XCTestCase` per feature with one `test` method per
+     * scenario, each handed to the Kotlin `<Base>XCTestEntry` of the same feature. The consumer
+     * provides `BehaveXCTestSetup.setUp(_:)` in the test target (driver installation).
+     */
+    fun renderSwiftXCTest(iface: GeneratedInterface, module: String): String {
+        val baseName = baseNameOf(iface)
+        val out = StringBuilder()
+        out.appendLine("// Generated by kotlin-behave KSP — do not edit")
+        out.appendLine("import XCTest")
+        out.appendLine("import $module")
+        out.appendLine()
+        out.appendLine("/// One XCTest per scenario of `${iface.featurePath}`; the scenarios themselves run in Kotlin")
+        out.appendLine("/// (`${baseName}XCTestEntry`). `BehaveXCTestSetup.setUp(_:)` — yours, in this test target — installs")
+        out.appendLine("/// whatever the Kotlin steps drive the app through.")
+        out.appendLine("final class ${baseName}GherkinTests: XCTestCase {")
+        out.appendLine()
+        out.appendLine("    override func setUpWithError() throws {")
+        out.appendLine("        continueAfterFailure = false")
+        out.appendLine("        try BehaveXCTestSetup.setUp(self)")
+        out.appendLine("    }")
+        val used = mutableSetOf<String>()
+        iface.scenarioNames.forEachIndexed { index, name ->
+            out.appendLine()
+            out.appendLine("    /// Scenario: ${name.replace("\n", " ")}")
+            out.appendLine("    func ${swiftTestName(index, name, used)}() throws {")
+            out.appendLine("        try ${baseName}XCTestEntry.shared.runScenario(index: $index)")
+            out.appendLine("    }")
+        }
+        out.appendLine("}")
         return out.toString()
+    }
+
+    /** See [ScenarioTestNames.swiftTestName]; kept as the generator's entry point. */
+    internal fun swiftTestName(index: Int, scenarioName: String, used: MutableSet<String>): String = ScenarioTestNames.swiftTestName(index, scenarioName, used)
+
+    /** See [ScenarioTestNames.kotlinTestMethodName]; kept as the generator's entry point. */
+    internal fun testMethodName(scenarioName: String, used: MutableSet<String>): String = ScenarioTestNames.kotlinTestMethodName(scenarioName, used)
+
+    private fun featureTextVarName(baseName: String): String = "${baseName.replaceFirstChar { it.lowercase() }}FeatureText"
+
+    /** The feature source as a file-private `String`, one literal per line, quotes and dollars escaped. */
+    private fun appendFeatureTextVal(out: StringBuilder, featureTextVar: String, text: String) {
+        out.appendLine("private val $featureTextVar: String =")
+        val lines = text.lines()
+        lines.forEachIndexed { index, line ->
+            val newline = if (index < lines.lastIndex) "\\n" else ""
+            val joiner = if (index < lines.lastIndex) " +" else ""
+            out.appendLine("    \"${escapeStringLiteral(line)}$newline\"$joiner")
+        }
+        out.appendLine()
+    }
+
+    /** Escapes [raw] for a regular (non-raw) Kotlin string literal. */
+    internal fun escapeStringLiteral(raw: String): String = buildString {
+        for (ch in raw) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '$' -> append("\\$")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> if (ch < ' ') append("\\u" + ch.code.toString(16).padStart(4, '0')) else append(ch)
+            }
+        }
     }
 
     private fun consumedConverterIndices(step: GeneratedStep): Set<Int> {
@@ -253,9 +567,9 @@ internal object CodeGenerator {
         out: StringBuilder,
         step: GeneratedStep,
         rowClasses: List<GeneratedRowClass>,
+        keyword: String,
         expr: String,
     ) {
-        val keyword = step.originalKeyword
         // A doc string becomes a trailing `params.docString ?: ""` argument on every call site.
         val docArg = if (step.hasDocString) ", params.docString ?: \"\"" else ""
 
@@ -384,8 +698,8 @@ internal object CodeGenerator {
     ): String {
         if (castParams.isEmpty()) return expr
 
-        // Find all {placeholder} occurrences in order
-        val placeholderRegex = Regex("\\{([^}]+)}")
+        // Find all {placeholder} occurrences in order, the anonymous {} included
+        val placeholderRegex = Regex("\\{([^}]*)}")
         val matches = placeholderRegex.findAll(expr).toList()
 
         var result = expr
@@ -408,66 +722,20 @@ internal object CodeGenerator {
         return result
     }
 
-    /** Escape regex special characters in literal step text (outside {} tokens). */
-    fun escapeStepExpression(text: String): String {
-        val specialChars = setOf('.', '(', ')', '[', ']', '^', '$', '*', '+', '?', '|', '\\')
-        val sb = StringBuilder()
-        var inPlaceholder = false
-        for (ch in text) {
-            when {
-                ch == '{' -> {
-                    inPlaceholder = true
-                    sb.append(ch)
-                }
-                ch == '}' -> {
-                    inPlaceholder = false
-                    sb.append(ch)
-                }
-                inPlaceholder -> sb.append(ch)
-                ch in specialChars -> sb.append("\\$ch")
-                else -> sb.append(ch)
-            }
-        }
-        return sb.toString()
-    }
+    /** See [StepExpressions.escape]; kept, like the three below, as the generator's entry point. */
+    fun escapeStepExpression(text: String): String = StepExpressions.escape(text)
 
-    /**
-     * Replace "literal" and "<variable>" tokens with {string} for the step expression.
-     * Must be applied before [replaceOutlineVariables] so that quoted outline variables
-     * like "<answer>" become {string} rather than "{word}".
-     */
-    fun replaceQuotedLiterals(text: String): String = text.replace(Regex("\"[^\"]*\""), "{string}")
+    /** See [StepExpressions.replaceQuoted]. */
+    fun replaceQuotedLiterals(text: String): String = StepExpressions.replaceQuoted(text)
 
-    /**
-     * Replace standalone number literals with typed placeholders.
-     * Doubles are matched first to prevent partial matches (e.g., 5.5 becoming {int}.5).
-     * Numbers must be surrounded by whitespace (or at start/end of text) — no embedded digits.
-     * Must be called AFTER [replaceQuotedLiterals] so numbers inside quotes are already consumed.
-     * Does not touch numbers inside existing {placeholders}.
-     */
-    fun replaceNumberLiterals(text: String): String {
-        var result = text
-        result = result.replace(Regex("""(?<!\S)-?\d+\.\d+(?!\S)"""), "{double}")
-        result = result.replace(Regex("""(?<!\S)-?\d+(?!\S)"""), "{int}")
-        return result
-    }
+    /** See [StepExpressions.replaceNumbers]. */
+    fun replaceNumberLiterals(text: String): String = StepExpressions.replaceNumbers(text)
 
-    /** Convert <variable> tokens in step text to {word} for the emitted step expression. */
-    fun replaceOutlineVariables(text: String): String = text.replace(Regex("<([^>]+)>"), "{word}")
+    /** See [StepExpressions.replaceVariables]; without types every variable is a `{word}`. */
+    fun replaceOutlineVariables(text: String): String = replaceOutlineVariablesTyped(text, emptyMap())
 
-    /**
-     * Convert <variable> tokens to typed placeholders based on inferred Examples-table types.
-     * A variable whose Examples values are consistently numeric/boolean becomes the matching
-     * builtin placeholder ({int}, {double}, {boolean}, …) so the runtime TypeRegistry converts
-     * it to the real type. Variables without a known typed inference fall back to {word} (String).
-     *
-     * [varTypes] maps variable name → Kotlin type name (e.g. "status" -> "Int").
-     */
-    fun replaceOutlineVariablesTyped(text: String, varTypes: Map<String, String>): String = text.replace(Regex("<([^>]+)>")) { m ->
-        val name = m.groupValues[1]
-        val placeholder = io.mcol.behave.gherkin.GherkinTypes.kotlinToPlaceholder[varTypes[name]] ?: "word"
-        "{$placeholder}"
-    }
+    /** See [StepExpressions.replaceVariables]. */
+    fun replaceOutlineVariablesTyped(text: String, varTypes: Map<String, String>): String = StepExpressions.replaceVariables(text, varTypes)
 
     /** Built-in placeholder → Kotlin type mapping (shared source of truth). */
     val builtinTypes = io.mcol.behave.gherkin.GherkinTypes.placeholderToKotlin

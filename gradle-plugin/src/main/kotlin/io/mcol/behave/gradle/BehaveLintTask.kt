@@ -20,22 +20,22 @@ import org.gradle.api.tasks.TaskAction
  * feature references (dead steps).
  */
 @CacheableTask
-abstract class BehaveLintTask : DefaultTask() {
+public abstract class BehaveLintTask : DefaultTask() {
 
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val featureDir: DirectoryProperty
+    public abstract val featureDir: DirectoryProperty
 
     @get:InputFiles
     @get:SkipWhenEmpty
     @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val stepSources: ConfigurableFileCollection
+    public abstract val stepSources: ConfigurableFileCollection
 
     @get:OutputFile
-    abstract val reportFile: RegularFileProperty
+    public abstract val reportFile: RegularFileProperty
 
     @TaskAction
-    fun lint() {
+    public fun lint() {
         val baseDir = featureDir.asFile.get()
 
         val featureFiles = baseDir

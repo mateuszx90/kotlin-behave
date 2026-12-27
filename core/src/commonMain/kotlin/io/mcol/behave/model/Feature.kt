@@ -114,7 +114,17 @@ data class Scenario(
      * which case it belongs to the block it sits in.
      */
     val comments: List<String> = emptyList(),
+    /** Which Examples row of which outline this scenario was made from; null for a plain scenario. */
+    val outlineRow: OutlineRow? = null,
 )
+
+/**
+ * A row of a Scenario Outline.
+ *
+ * @property outline the outline's name as written, without the row's values the scenario's name ends with.
+ * @property number counted from 1 through all Examples tables of the outline. The values are in [Scenario.rows].
+ */
+public data class OutlineRow(val outline: String, val number: Int)
 
 data class Feature(
     val name: String,

@@ -23,11 +23,6 @@ object CucumberJsonReport {
         val uri: String = "",
     )
 
-    private const val PASSED = "passed"
-    private const val FAILED = "failed"
-    private const val SKIPPED = "skipped"
-    private const val PENDING = "pending"
-
     /** The full document: a JSON array of feature objects. */
     fun render(runs: List<FeatureRun>): String = runs.joinToString(",", prefix = "[", postfix = "]") { renderFeature(it) }
 
@@ -83,13 +78,13 @@ object CucumberJsonReport {
         }
     }
 
-    private fun renderStep(step: Step, status: StepStatus, line: LineCounter): String = buildString {
+    private fun renderStep(step: Step, status: StepOutcome, line: LineCounter): String = buildString {
         append("{")
         append("\"keyword\":").append(str(cucumberKeyword(step.keyword))).append(",")
         append("\"name\":").append(str(step.text)).append(",")
         append("\"line\":").append(line.next()).append(",")
         append("\"result\":{")
-        append("\"status\":").append(str(status.status))
+        append("\"status\":").append(str(status.status.label))
         append(",\"duration\":0")
         if (status.errorMessage != null) {
             append(",\"error_message\":").append(str(status.errorMessage))
@@ -98,28 +93,8 @@ object CucumberJsonReport {
         append("}")
     }
 
-    private data class StepStatus(val status: String, val errorMessage: String? = null)
-
-    /**
-     * Walk the scenario's steps (Background first) and assign a cucumber status to each, derived
-     * from the coarse [ScenarioResult]: steps up to the failing one are `passed`, the failing /
-     * pending step carries that status (and any error message), and following steps are `skipped`.
-     */
-    private fun statusesFor(steps: List<Step>, result: ScenarioResult?): List<StepStatus> {
-        if (result == null || result.skipped) return steps.map { StepStatus(SKIPPED) }
-        if (result.passed) return steps.map { StepStatus(PASSED) }
-
-        val rawIdx = steps.indexOfFirst { it.text == result.failedStep }
-        val failIdx = if (rawIdx >= 0) rawIdx else 0
-        val failStatus = if (result.pending) PENDING else FAILED
-        return steps.mapIndexed { i, _ ->
-            when {
-                i < failIdx -> StepStatus(PASSED)
-                i == failIdx -> StepStatus(failStatus, if (failStatus == FAILED) result.error?.message else null)
-                else -> StepStatus(SKIPPED)
-            }
-        }
-    }
+    /** Per-step statuses derived from the coarse [ScenarioResult] — see [StepOutcomes.derive]. */
+    private fun statusesFor(steps: List<Step>, result: ScenarioResult?): List<StepOutcome> = StepOutcomes.derive(steps, result)
 
     private fun renderTags(tags: Set<String>, line: Int): String = tags.joinToString(",", prefix = "[", postfix = "]") { tag ->
         """{"name":${str(tag)},"line":$line}"""

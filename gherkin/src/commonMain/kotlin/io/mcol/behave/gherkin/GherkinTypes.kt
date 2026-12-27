@@ -9,6 +9,12 @@ package io.mcol.behave.gherkin
  *  - inferring an outline `<variable>`'s type from the concrete values it takes.
  */
 public object GherkinTypes {
+    /**
+     * `{float}` / `{double}`: Cucumber Expressions' float spelling (optional sign, a leading-dot fraction,
+     * an exponent) plus the bare `5.` the matcher always accepted. No locale: a decimal comma is text.
+     */
+    private const val DECIMAL_PATTERN = """[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"""
+
     /** Built-in placeholder name → Kotlin type (e.g. "int" -> "Int"). */
     public val placeholderToKotlin: Map<String, String> =
         mapOf(
@@ -32,11 +38,14 @@ public object GherkinTypes {
         mapOf(
             "int" to """-?\d+""",
             "long" to """-?\d+""",
-            "float" to """-?\d+\.?\d*""",
-            "double" to """-?\d+\.?\d*""",
+            "float" to DECIMAL_PATTERN,
+            "double" to DECIMAL_PATTERN,
             "boolean" to """true|false""",
             "word" to """\S+""",
         )
+
+    private val INT_VALUE = Regex(builtinValuePatterns.getValue("int"))
+    private val DOUBLE_VALUE = Regex(builtinValuePatterns.getValue("double"))
 
     /** Kotlin type name → canonical builtin placeholder (e.g. "Int" -> "int"). Inverse of [placeholderToKotlin]. */
     public val kotlinToPlaceholder: Map<String, String> =
@@ -121,12 +130,14 @@ public object GherkinTypes {
      */
     public fun inferType(values: List<String>): String? {
         if (values.isEmpty()) return null
+        // Typed by the runtime matcher's own patterns, never by Kotlin's parsers: toDoubleOrNull() takes
+        // "NaN", "5d" and "+5" as numbers that the {int}/{double} matchers then cannot match.
         val kotlinTypes = values.map { v ->
             when {
                 v == "true" || v == "false" -> "Boolean"
-                v.toIntOrNull() != null -> "Int"
-                v.toLongOrNull() != null -> "Long"
-                v.toDoubleOrNull() != null -> "Double"
+                INT_VALUE.matches(v) && v.toIntOrNull() != null -> "Int"
+                INT_VALUE.matches(v) && v.toLongOrNull() != null -> "Long"
+                DOUBLE_VALUE.matches(v) && v.toDoubleOrNull() != null -> "Double"
                 else -> "String"
             }
         }.toSet()

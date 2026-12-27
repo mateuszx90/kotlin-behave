@@ -63,4 +63,40 @@ class KotlinBehavePluginTest {
             "Expected the consumer project to configure successfully:\n${result.output}",
         )
     }
+
+    private fun testRuntimeOnly(behaveBlock: String): String {
+        write("settings.gradle.kts", """rootProject.name = "consumer"""")
+        write(
+            "build.gradle.kts",
+            """
+            plugins {
+                id("io.mcol.kotlin-behave")
+            }
+
+            $behaveBlock
+
+            tasks.register("printRuntimeOnly") {
+                val names = configurations.getByName("testRuntimeOnly").dependencies.map { it.name }
+                doLast { println("RUNTIME_ONLY=" + names) }
+            }
+            """.trimIndent(),
+        )
+        return GradleRunner.create()
+            .withProjectDir(projectDir)
+            .withPluginClasspath()
+            .withArguments("printRuntimeOnly", "--stacktrace")
+            .build()
+            .output
+    }
+
+    /** A plugin update must not put a new engine on the test classpath of modules that never asked for it. */
+    @Test
+    fun `a Kotlin JVM module gets no vintage engine unless it asks`() {
+        assertContains(testRuntimeOnly(""), "RUNTIME_ONLY=[]")
+    }
+
+    @Test
+    fun `junitVintage adds the vintage engine to a Kotlin JVM module`() {
+        assertContains(testRuntimeOnly("behave { junitVintage = true }"), "RUNTIME_ONLY=[junit-vintage-engine]")
+    }
 }

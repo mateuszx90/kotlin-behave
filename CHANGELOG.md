@@ -5,31 +5,60 @@ All notable changes to kotlin-behave will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
-
-### Added
-
-- `io.mcol.behave.gherkin.StepParameters` — finds the value tokens in a step (quoted literals,
-  Scenario Outline `<variables>`, number literals) with their positions and Kotlin types, plus
-  `GherkinExamples.columnValues` for reading an Examples column out of raw scenario text.
-
-  Extracted from the IntelliJ plugin, which had grown **two** private copies of the same scan.
-  They had already drifted: only one recognised decimals, so `3.14` was labelled `Double` by the
-  parameter inlays while the step-value annotator saw no number there at all. Both now call this
-  API, so a hint, a validation and a generated signature cannot disagree about what a parameter is.
-
 ## [Unreleased]
 
+### Behaviour change to check when you update
+
+- **A step table makes its first Steps object on first use, not when the table is built.** `generatedLoginSteps` no
+  longer calls `LoginSteps()` by being read; the object is made when a scenario starts, or when `StepBuilder.ctx` is
+  first used. Code that relied on a constructor or `init` block running as soon as the table exists has to do that work
+  itself. Scenarios are not affected: each still gets a new object.
+
 ### Added
-- Initial public API surface definition (T3: explicit-API mode for all 6 modules)
-- Maven Central publishing support via Sonatype
-- GPG signing for release artifacts
-- Automated release workflow
-- Explicit-API enforcement in CI
+
+- **One step at a time**, for tools that keep a system running: `StepDefinitions.runStep` with `StepResult`,
+  `matching`, `expressions`, `sharedBy(mixin)`, `suggestSignature`, `GherkinParser.parseSteps`, and
+  `Scenario.outlineRow` (which Examples row a scenario was made from)
+- **`@StepIndex`**: KSP lists the step tables of a compilation in one object. A generated table also names each step's
+  function and the `@StepsMixin` that holds its body
+- **Every-target mode** of `io.mcol.kotlin-behave`: applied after `org.jetbrains.kotlin.multiplatform`, it runs the
+  scenarios in every target's own test compilation, with the `*StepsSpec` interfaces generated once into `commonTest`.
+  `io.mcol.kotlin-behave.multiplatform` runs them from one host target
+- **Runner flavours** (`behave.runner`): `kotest` (default), `junit4` (Android devices, in the new `:junit4` module) and
+  `kotlin-test` (Kotlin/Native), plus Swift XCTest classes (`behave { xcTestSwiftDir }`)
+- `behave { }` options `feature(path, sourceSets…)`, `junitVintage`, `composeUiTests`, `alwaysRerunTests`; the tasks
+  `behaveTest`, `behaveTestFresh` and `behaveReport`
+- **Reports** in HTML, JUnit XML and Cucumber JSON for every test task
+- An abstract `@BehaveFeature` class gets a generated concrete `<Class>Impl`
+- The feature text is embedded in generated Kotest classes; `behave.embedFeatures=false` turns it off
+- `StepSignature`, `StepValue` and `StepExpressions` in `:gherkin`: the one place that says what a step is generated as
+- `StepParameters`, `GherkinExamples.columnValues`, and `description` and `comments` on `Feature` and `Scenario`, for editors
+- Type-safe tables: `TypedTable` with typed columns
+- `wasmJs` target of `:annotations`, `:gherkin`, `:core` and `:kotest`
+- `skills/kotlin-behave`: a skill about the library for AI coding agents, to load with `skills/bdd`
+- Publishing setup for Maven Central, Dokka API docs, coverage report, JMH benchmarks
 
 ### Changed
-- All public declarations now explicitly marked `public`
-- All internal declarations now explicitly marked `internal`
+
+- One step written quoted in one place and as a bare outline variable in another (`I pick "Rex"`, `I pick <name>`) is
+  matched by the anonymous `{}`, which takes both. A value that is always quoted stays `{string}`, one that is always
+  bare stays `{word}`. Before, the bare rows of such a step matched nothing
+- `ScenarioRunner` and the scenario hooks count when they come from any supertype the Steps class names; before, only
+  an interface listed on the class itself did
+- `{float}` and `{double}` match Cucumber's float spellings (`.5`, `+1.5`, `1e3`). An Examples column is typed by the
+  matcher's own patterns, so a `+5` column is `Double` (was `Int`, which could not match) and `NaN`, `Infinity` and `5d`
+  stay `String`. The signature of a step changes only for such columns
+- A quoted literal whose text is a placeholder name (`"int"`) is a `String` in `StepParameters`, as in the generated code
+- Kotest 6.2.2 is the default `kotestVersion` of the Gradle plugins, the version the library is built with
+- JVM classes are compiled for Java 21
+- Every declaration has an explicit visibility
+
+### Fixed
+
+- Backslashes and dollar signs in a step's text are escaped in the generated code
+- A mixin step with a `@Type` parameter or a data table is recognised as the mixin's
+- Two features sharing a data-table step no longer generate its row class twice
+- The Gradle plugin honours `kspHostTarget` and an explicit `featureDir`
 
 ## [1.0.0] - 2026-07-19
 

@@ -4,7 +4,8 @@ description: >
   Use when implementing any feature, bugfix, or behavior change with kotlin-behave.
   Requires writing Gherkin feature file first, then step definitions, then interfaces,
   then implementation. Applies to UI tests, integration tests (kotlin-behave + kotest),
-  and unit-level BDD. Use before writing any production code.
+  and unit-level BDD. Use before writing any production code. This is the PROCESS; how the
+  library works (generated names, runners, sharing steps) is the `kotlin-behave` skill. Load both.
 ---
 
 # Behavior-Driven Development with kotlin-behave
@@ -117,26 +118,24 @@ class TodoSteps : TodoStepsSpec {
 
     private val todos = mutableListOf<Todo>()
 
-    override suspend fun givenTheTodoListIsEmpty() {
+    override suspend fun theTodoListIsEmpty() {
         todos.clear()
     }
 
-    override suspend fun whenIAddATodo(string: String) {
+    override suspend fun iAddATodo(string: String) {
         todos.add(Todo(title = string))
     }
 
-    override suspend fun thenTheTodoIsDisplayed(string: String) {
+    override suspend fun theTodoIsDisplayed(string: String) {
         check(todos.any { it.title == string })
     }
 
-    override suspend fun andTodoIsDisplayed(int: Int) {
+    override suspend fun todoIsDisplayed(int: Int) {
         assertEquals(int, todos.size)
     }
 
     // ... remaining steps
 }
-
-val generatedTodoSteps = TodoStepsSpec.steps { TodoSteps() }
 ```
 
 ### 3. VERIFY RED — Watch It Fail
@@ -176,39 +175,16 @@ other code, don't "improve" beyond the scenario.
 
 All scenarios pass. Move to next scenario.
 
-## kotlin-behave + KSP Pattern
+## The Library Itself
 
-```
-features/foo.feature          ← you write
-    ↓ KSP generates
-FooStepsSpec.kt               ← generated interface (don't edit)
-    ↓ you implement
-FooSteps.kt                   ← @BehaveFeature class
-    ↓ registered as
-val generatedFooSteps = FooStepsSpec.steps { FooSteps() }
-    ↓ used in
-FooGherkinTest.kt             ← kotest FreeSpec
-```
+This skill is the process. How kotlin-behave turns the feature into code is the
+[`kotlin-behave`](../kotlin-behave/SKILL.md) skill: generated names and test classes, quoting, sharing steps
+(`@StepsMixin`, `@DivergentStep`), what the build refuses, Gradle options, running one step at a time. **Load it
+together with this one.** In short:
 
-### GherkinTest Wiring
-
-```kotlin
-class TodoGherkinTest : FreeSpec({
-    gherkin("features/todo.feature", generatedTodoSteps)
-})
-```
-
-For per-scenario setup (e.g. database, UI test harness):
-
-```kotlin
-class TodoGherkinTest : FreeSpec({
-    gherkin("features/todo.feature", generatedTodoSteps) { ctx, run ->
-        // per-scenario setup
-        (ctx as TodoSteps).db = createTestDatabase()
-        run()
-    }
-})
-```
+- `@BehaveFeature` on a Steps class is what makes KSP generate the `*StepsSpec`, `generated*Steps` and the
+  `*GherkinTest`. Do not write those yourself.
+- Do not guess a generated name: read the `*StepsSpec`, or ask `suggestSignature("When I pick \"Rex\"").kotlin`.
 
 ## Test Types and When to Use Each
 
@@ -221,6 +197,21 @@ class TodoGherkinTest : FreeSpec({
 
 **Default to BDD** (kotlin-behave + KSP) for anything with behavior worth describing in
 plain language. Use JUnit only for pure functions where Gherkin adds no clarity.
+
+### Live tests — a real model or service, run only on purpose
+
+A test whose answer depends on a real model (an LLM reading a photo) or a real external service is slow and as
+good as that model — it may fail with no code wrong. It never runs by default, in a hook or in CI; it runs when
+someone tests THAT thing, on purpose:
+
+- **Tag it `live`** — `@live` on a Gherkin scenario (run with `tags = "not @wip and not @live"` by default,
+  `tags = "@live"` on purpose); `pytest.mark.live` in Python, deselected by `addopts = "-m 'not live'"` and run with
+  `pytest -m live`.
+- **It asserts the user's bar, not a snapshot** ("every line read, and they come to the printed total"), and names
+  the bug or report it comes from.
+- **Real data stays out of git** — a real photo or document goes in a git-ignored folder beside the test; the test
+  skips a case whose file is not on the machine. Only the expectations are committed.
+- Mocked tests of the same code path stay in the default suite: `live` is extra evidence, never the only proof.
 
 ## Tests That Reveal Bugs Are Sacred
 
@@ -255,7 +246,7 @@ Scenario: Collection with string before int
     Then the collection "Animals" has 2 words
 ```
 
-The test runner supports skipping `@wip`:
+`@wip` is not skipped by itself; a filter does it:
 ```kotlin
 gherkin("features/foo.feature", steps, tags = "not @wip")
 ```
@@ -316,7 +307,7 @@ Before marking work complete:
 - [ ] Step definitions implement generated `*StepsSpec` interface
 - [ ] Interfaces defined before implementation
 - [ ] All scenarios pass (or out-of-scope ones tagged `@wip` with TODO)
-- [ ] GherkinTest uses `generatedXxxSteps` pattern
+- [ ] Every new scenario was seen failing for the right reason before it passed
 
 ## Final Rule
 

@@ -24,6 +24,35 @@ class TypeRegistryTest {
     }
 
     @Test
+    fun `double placeholder follows the Cucumber float spellings`() {
+        val compiled = TypeRegistry().compile("amount {double}")
+        for ((text, value) in listOf(".5" to 0.5, "+1.5" to 1.5, "-2.5E-1" to -0.25, "1e3" to 1000.0, "5." to 5.0, "7" to 7.0)) {
+            val match = compiled.regex.matchEntire("amount $text")
+            assertNotNull(match, "amount $text")
+            assertEquals(value, compiled.convert(match!!)[0])
+        }
+        for (text in listOf("1e", ".", "+", "1.5.2", "1,5", "NaN", "5d")) {
+            assertNull(compiled.regex.matchEntire("amount $text"), "amount $text")
+        }
+    }
+
+    @Test
+    fun `converters follow the placeholders left to right whatever their pattern lengths`() {
+        val compiled = TypeRegistry().compile("count {int} ratio {double} enabled {boolean} big {long} label {word}")
+        val match = compiled.regex.matchEntire("count 1 ratio 1.5 enabled true big 10000000000 label alpha")
+        assertNotNull(match)
+        assertEquals(listOf<Any>(1, 1.5, true, 10000000000L, "alpha"), compiled.convert(match!!))
+    }
+
+    @Test
+    fun `int placeholder takes no plus sign and no fraction`() {
+        val compiled = TypeRegistry().compile("n is {int}")
+        assertNull(compiled.regex.matchEntire("n is +5"))
+        assertNull(compiled.regex.matchEntire("n is 1.5"))
+        assertNotNull(compiled.regex.matchEntire("n is -5"))
+    }
+
+    @Test
     fun `compiles int placeholder with negative value`() {
         val compiled = TypeRegistry().compile("offset is {int}")
         val match = compiled.regex.matchEntire("offset is -3")
@@ -113,4 +142,19 @@ class TypeRegistryTest {
     }
 
     // endregion
+
+    @Test
+    fun `compiles the anonymous placeholder to a quoted string or a bare word and strips the quotes`() {
+        val compiled = TypeRegistry().compile("user type {}")
+
+        val quoted = compiled.regex.matchEntire("user type \"a b\"")
+        assertNotNull(quoted)
+        assertEquals(listOf<Any>("a b"), compiled.convert(quoted))
+
+        val bare = compiled.regex.matchEntire("user type a")
+        assertNotNull(bare)
+        assertEquals(listOf<Any>("a"), compiled.convert(bare))
+
+        assertNull(compiled.regex.matchEntire("user type a b"), "two bare words are not one value")
+    }
 }

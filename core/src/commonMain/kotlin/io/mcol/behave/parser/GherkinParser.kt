@@ -2,6 +2,12 @@ package io.mcol.behave.parser
 
 import io.mcol.behave.model.*
 
+private val HEADING = Regex("(@|(Feature|Background|Rule|Scenario|Scenario Outline|Scenario Template|Example|Examples|Scenarios):).*")
+
+private fun isDocStringFence(line: String) = line.startsWith("\"\"\"") || line.startsWith("```")
+
+private fun isPartOfAStep(line: String) = line.startsWith("|") || isDocStringFence(line)
+
 public object GherkinParser {
 
     // Keyword synonyms (Gherkin spec): "Scenario Template:"≡"Scenario Outline:",
@@ -53,6 +59,39 @@ public object GherkinParser {
         return ParserState(rawLines).parse()
     }
 
+    /**
+     * Parse steps that stand alone, with no `Feature:` or `Scenario:` around them, with their data
+     * tables and doc strings. `# language:` on top works as in a feature.
+     *
+     * A line without a keyword is a step too, as people say it: `When` for the first one, `And` for
+     * one that follows another. [after] is the step before [text], if there is one. `And` and `But`
+     * stay as they are written.
+     *
+     * @throws IllegalArgumentException for a heading, a tag or a table row that belongs to no step,
+     *   which [parse] would leave out without a word.
+     */
+    public fun parseSteps(text: String, after: Step? = null): List<Step> {
+        val lines = io.mcol.behave.gherkin.GherkinI18n.toCanonical(text).lines().toMutableList()
+        var isFirst = true
+        var at = 0
+        while (at < lines.size) {
+            val line = lines[at].trim()
+            when {
+                line.isEmpty() || line.startsWith("#") -> at++
+                !isFirst && isDocStringFence(line) -> at = extractDocString(lines, at).nextIndex
+                else -> {
+                    require(!HEADING.matches(line) && !(isFirst && isPartOfAStep(line))) { "\"$line\" is not a step, and not a part of one" }
+                    if (!isPartOfAStep(line)) {
+                        if (stepKeyword(line) == null) lines[at] = (if (isFirst && after == null) "When " else "And ") + line
+                        isFirst = false
+                    }
+                    at++
+                }
+            }
+        }
+        return ParserState(listOf("Scenario:") + lines).parse().scenarios.single().steps
+    }
+
     private class ParserState(val rawLines: List<String>) {
         var featureName = ""
         var featureTags = emptySet<String>()
@@ -66,6 +105,7 @@ public object GherkinParser {
         var currentSteps = mutableListOf<Step>()
         var exampleHeaders = listOf<String>()
         var exampleTags = emptySet<String>()
+        var exampleRowNumber = 0
         var inExamples = false
         var pendingTags = emptySet<String>()
 
@@ -125,14 +165,17 @@ public object GherkinParser {
             currentSteps = mutableListOf()
             currentScenarioName = null
             currentScenarioTags = emptySet()
+            currentScenarioComments = emptyList()
+            currentScenarioDescription = mutableListOf()
             isOutline = false
             isBackground = false
             exampleHeaders = listOf()
             exampleTags = emptySet()
+            exampleRowNumber = 0
             inExamples = false
         }
 
-        fun parseTableRow(line: String): List<String> = io.mcol.behave.gherkin.GherkinTable.splitRow(line)
+        fun parseTableRow(line: String): List<String> = io.mcol.behave.gherkin.GherkinTableSplitter.splitRow(line)
 
         fun parse(): Feature {
             var li = 0
@@ -193,6 +236,7 @@ public object GherkinParser {
             ruleBackground = emptyList()
             ruleTags = pendingTags
             pendingTags = emptySet()
+            pendingComments = mutableListOf() // a Rule has no comments on the model; never leak them down
         }
 
         private fun handleBackground() {
@@ -200,6 +244,7 @@ public object GherkinParser {
             isBackground = true
             collectingRuleBackground = inRule
             pendingTags = emptySet()
+            pendingComments = mutableListOf()
         }
 
         private fun handleOutline(line: String) {
@@ -208,7 +253,6 @@ public object GherkinParser {
             pendingTags = emptySet()
             currentScenarioComments = pendingComments.toList()
             pendingComments = mutableListOf()
-            currentScenarioDescription = mutableListOf()
             currentScenarioName = line.substringAfter(':').trim()
             isOutline = true
         }
@@ -219,7 +263,6 @@ public object GherkinParser {
             pendingTags = emptySet()
             currentScenarioComments = pendingComments.toList()
             pendingComments = mutableListOf()
-            currentScenarioDescription = mutableListOf()
             currentScenarioName = line.substringAfter(':').trim()
         }
 
@@ -227,6 +270,7 @@ public object GherkinParser {
             flushPendingStep()
             exampleTags = pendingTags
             pendingTags = emptySet()
+            pendingComments = mutableListOf()
             inExamples = true
             // Each Examples block has its own header row — reset so a second block under the
             // same outline does not reuse the first block's headers (treating its header as data).
@@ -238,6 +282,7 @@ public object GherkinParser {
             if (exampleHeaders.isEmpty()) {
                 exampleHeaders = cells
             } else {
+                exampleRowNumber++
                 val row = exampleHeaders.zip(cells).toMap()
                 val resolvedSteps = currentSteps.map { step -> applyExampleRow(step, row) }
                 val rowLabel = row.entries.joinToString(", ") { (k, v) -> "$k=$v" }
@@ -252,6 +297,7 @@ public object GherkinParser {
                         finalTags,
                         description = currentScenarioDescription.joinToString("\n"),
                         comments = currentScenarioComments,
+                        outlineRow = OutlineRow(currentScenarioName.orEmpty(), exampleRowNumber),
                     ),
                 )
             }
@@ -269,9 +315,10 @@ public object GherkinParser {
                 } else {
                     tableRows.add(tableHeaders.zip(cells.map { if (it == "null") null else it }).toMap())
                 }
-            } else if (currentSteps.isEmpty() && pendingStep == null) {
+            } else if (currentSteps.isEmpty() && pendingStep == null && pendingTags.isEmpty()) {
                 // Gherkin allows free text only between a heading and its first step, so once
-                // steps have started an unrecognised line is not description and is ignored.
+                // steps have started an unrecognised line is not description and is ignored. A tag
+                // line ends it too, and a Rule's own free text has no field on the model.
                 //
                 // Description text also settles where any pending comments belong: a comment
                 // followed by description is about the block it sits in, not about the next
@@ -281,7 +328,7 @@ public object GherkinParser {
                     currentScenarioComments = currentScenarioComments + pendingComments
                     pendingComments = mutableListOf()
                     currentScenarioDescription.add(line)
-                } else if (featureName.isNotEmpty() && !isBackground) {
+                } else if (featureName.isNotEmpty() && !isBackground && !inRule) {
                     featureComments = featureComments + pendingComments
                     pendingComments = mutableListOf()
                     featureDescription.add(line)

@@ -8,11 +8,15 @@ plugins {
 }
 
 group = "io.mcol.kotlin-behave"
-version = "0.1.0"
+version = "0.1.0-SNAPSHOT"
 
 kotlin {
     jvm()
     js {
+        nodejs()
+    }
+    @OptIn(org.jetbrains.kotlin.gradle.ExperimentalWasmDsl::class)
+    wasmJs {
         nodejs()
     }
     iosX64()
@@ -33,8 +37,14 @@ kotlin {
                 implementation(libs.kotest.framework.engine)
             }
         }
+        jvmTest.dependencies {
+            implementation(libs.kotest.runner.junit5)
+        }
     }
 }
+
+// Without the JUnit Platform the JVM task finds no spec, runs 0 tests and still passes.
+tasks.withType<Test>().configureEach { useJUnitPlatform() }
 
 // Native host tests still use runtime resource reading with cwd-relative paths.
 // Generated features (configured in root build.gradle.kts) cover the iOS simulator sandbox
