@@ -141,20 +141,65 @@ dependencies {
     libraryModules.forEach { dokka(project(it)) }
 }
 
-// CVE pin — opentelemetry-api ≤ 1.66.0 is vulnerable: unbounded memory / CPU during W3C Baggage
-// parsing (≤ 1.61.0) and quadratic CPU in W3C tracestate parsing (≤ 1.66.0). It is brought in
-// transitively by org.jetbrains.kotlin:swift-export-embeddable (iOS targets). Kotlin's own roadmap
-// hasn't bumped the dependency yet, so pin here. Drop once swift-export-embeddable
-// ships with opentelemetry-api ≥ 1.67.0.
-allprojects {
-    configurations.all {
+// Security floors — libraries that only build tools bring in (none is in a published module's
+// runtime), raised to the first version without a known advisory. Each tool pins an older one:
+//   opentelemetry-api   Kotlin's swift-export-embeddable (iOS targets)
+//   jackson, freemarker, jsoup   Dokka
+//   bouncycastle        the Kotlin Gradle plugin, and the Android Gradle plugin of the functional tests
+//   jose4j, jdom2, guava, commons-lang3   the Android Gradle plugin of the functional tests
+// A floor only raises: a tool that asks for something newer keeps it. Drop a line once its tool
+// ships the fixed version itself.
+val securityFloors =
+    mapOf(
+        "io.opentelemetry:opentelemetry-api" to "1.67.0",
+        "com.fasterxml.jackson.core:jackson-core" to "2.18.11",
+        "com.fasterxml.jackson.core:jackson-databind" to "2.18.11",
+        "com.fasterxml.jackson.core:jackson-annotations" to "2.18.11",
+        "com.fasterxml.jackson.dataformat:jackson-dataformat-xml" to "2.18.11",
+        "com.fasterxml.jackson.module:jackson-module-kotlin" to "2.18.11",
+        "org.freemarker:freemarker" to "2.3.35",
+        "org.jsoup:jsoup" to "1.23.2",
+        "org.bouncycastle:bcprov-jdk18on" to "1.85",
+        "org.bouncycastle:bcpkix-jdk18on" to "1.85",
+        "org.bouncycastle:bcpg-jdk18on" to "1.85",
+        "org.bouncycastle:bcutil-jdk18on" to "1.85",
+        "org.bitbucket.b_c:jose4j" to "0.9.6",
+        "org.jdom:jdom2" to "2.0.6.1",
+        "com.google.guava:guava" to "33.7.2-jre",
+        "org.apache.commons:commons-lang3" to "3.18.0",
+    )
+
+/** True when [requested] is older than [floor]: numbers compared part by part, a missing part as 0. */
+fun isOlder(
+    requested: String,
+    floor: String,
+): Boolean {
+    fun parts(version: String) = version.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+    val a = parts(requested)
+    val b = parts(floor)
+    for (index in 0 until maxOf(a.size, b.size)) {
+        val left = a.getOrElse(index) { 0 }
+        val right = b.getOrElse(index) { 0 }
+        if (left != right) return left < right
+    }
+    return false
+}
+
+fun ConfigurationContainer.raiseToSecurityFloors() =
+    configureEach {
         resolutionStrategy.eachDependency {
-            if (requested.group == "io.opentelemetry" && requested.name == "opentelemetry-api") {
-                useVersion("1.67.0")
-                because("CVE: baggage memory/CPU and tracestate CPU — patched in 1.67.0")
+            val floor = securityFloors["${requested.group}:${requested.name}"] ?: return@eachDependency
+            val asked = requested.version
+            if (asked.isNullOrBlank() || isOlder(asked, floor)) {
+                useVersion(floor)
+                because("security floor: the first version without a known advisory")
             }
         }
     }
+
+allprojects {
+    configurations.raiseToSecurityFloors()
+    buildscript.configurations.raiseToSecurityFloors()
 
     // Always run the test task — never UP-TO-DATE. Suites here are pure-Kotlin
     // (parser, code generator, KSP processor), all deterministic and quick (a few
