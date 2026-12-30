@@ -58,3 +58,15 @@ configurations
             }
         }
     }
+
+// The tests run the Kotlin compiler in-process. Kover's agent adds a boolean-array field to every
+// class it instruments, and the compiler (2.5) lists the fields of its token classes by reflection
+// and casts each to a token type: instrumented, every compile ended in an internal error. Only our
+// own classes are measured anyway.
+kover {
+    currentProject {
+        instrumentation {
+            excludedClasses.add("org.jetbrains.kotlin.*")
+        }
+    }
+}

@@ -73,7 +73,7 @@ internal object KspTestSupport {
             this.sources = sources
             inheritClassPath = true
             verbose = false
-            configureKsp(useKsp2 = true) {
+            configureKsp {
                 symbolProcessorProviders += BehaveProcessorProvider()
                 processorOptions["behave.projectDir"] = projectDir.absolutePath
                 processorOptions["behave.featureDir"] = featureDir

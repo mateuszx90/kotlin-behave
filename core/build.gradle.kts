@@ -20,7 +20,6 @@ kotlin {
     iosX64()
     iosArm64()
     iosSimulatorArm64()
-    macosX64()
     macosArm64()
     linuxX64()
 
@@ -39,7 +38,7 @@ kotlin {
     }
 }
 
-// Native host tests (linuxX64, macosX64, macosArm64) read .feature files relative to cwd.
+// Native host tests (linuxX64, macosArm64) read .feature files relative to cwd.
 // Embedded GeneratedFeatures (configured in root build.gradle.kts) covers the iOS simulator
 // sandbox case; both paths active means tests pass whether or not GeneratedFeatures.install()
 // has been called.

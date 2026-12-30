@@ -13,11 +13,12 @@ version = "0.1.0-SNAPSHOT"
 // `kotlin-dsl` pins the compile to Kotlin language/API version 1.8 for DSL-accessor stability. When
 // this plugin is built standalone that is fine (Gradle's embedded Kotlin still supports 1.8), but a
 // composite consumer (one that `includeBuild`s it for the plugin) unifies the Kotlin
-// compiler to its own 2.3.x, which rejects language version 1.8. Pin to 2.0 so it compiles either way.
+// compiler to its own, which rejects language version 1.8. Pin to 2.2: the oldest one Kotlin 2.5 still
+// compiles, and what Gradle 9's embedded Kotlin speaks (so the plugin needs Gradle 9 or newer).
 tasks.withType<KotlinCompile>().configureEach {
     compilerOptions {
-        languageVersion.set(KotlinVersion.KOTLIN_2_0)
-        apiVersion.set(KotlinVersion.KOTLIN_2_0)
+        languageVersion.set(KotlinVersion.KOTLIN_2_2)
+        apiVersion.set(KotlinVersion.KOTLIN_2_2)
     }
 }
 
