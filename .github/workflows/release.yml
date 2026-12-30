@@ -28,6 +28,9 @@ jobs:
           git_commit_gpgsign: true
 
       - uses: gradle/actions/setup-gradle@v6.2.0
+        with:
+          # MIT path: v6's default cache is a closed component under Gradle's Terms of Use
+          cache-provider: basic
 
       # Extract version from release tag (e.g., v1.0.0 -> 1.0.0)
       - name: Extract version from tag

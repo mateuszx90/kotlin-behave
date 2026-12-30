@@ -42,6 +42,9 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6.2.0
+        with:
+          # MIT path: v6's default cache is a closed component under Gradle's Terms of Use
+          cache-provider: basic
 
       - name: Build
         run: ./gradlew build -x test
@@ -66,6 +69,9 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6.2.0
+        with:
+          # MIT path: v6's default cache is a closed component under Gradle's Terms of Use
+          cache-provider: basic
 
       - name: Check licenses
         run: ./gradlew checkLicense
