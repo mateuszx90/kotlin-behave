@@ -141,17 +141,17 @@ dependencies {
     libraryModules.forEach { dokka(project(it)) }
 }
 
-// CVE pin — opentelemetry-api ≤ 1.61.0 is vulnerable to unbounded memory / CPU
-// allocation during W3C Baggage parsing. The vuln is brought in transitively by
-// org.jetbrains.kotlin:swift-export-embeddable (iOS targets). Kotlin's own roadmap
+// CVE pin — opentelemetry-api ≤ 1.66.0 is vulnerable: unbounded memory / CPU during W3C Baggage
+// parsing (≤ 1.61.0) and quadratic CPU in W3C tracestate parsing (≤ 1.66.0). It is brought in
+// transitively by org.jetbrains.kotlin:swift-export-embeddable (iOS targets). Kotlin's own roadmap
 // hasn't bumped the dependency yet, so pin here. Drop once swift-export-embeddable
-// ships with opentelemetry-api ≥ 1.62.0.
+// ships with opentelemetry-api ≥ 1.67.0.
 allprojects {
     configurations.all {
         resolutionStrategy.eachDependency {
             if (requested.group == "io.opentelemetry" && requested.name == "opentelemetry-api") {
-                useVersion("1.62.0")
-                because("CVE: unbounded baggage memory/CPU — patched in 1.62.0")
+                useVersion("1.67.0")
+                because("CVE: baggage memory/CPU and tracestate CPU — patched in 1.67.0")
             }
         }
     }
