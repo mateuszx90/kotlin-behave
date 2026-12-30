@@ -15,6 +15,12 @@ permissions:
   contents: read
   pull-requests: write
 
+# A newer push to the same pull request makes the older run pointless: stop it, so its jobs do not
+# keep downloading from Maven Central next to the new ones.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   benchmark:
     name: Measure and Compare
@@ -29,7 +35,26 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-          cache: gradle
+
+      # The same dependency cache as the CI jobs (setup-java's own was keyed apart and started cold
+      # on every dependency change).
+      - uses: gradle/actions/setup-gradle@v6.2.0
+        with:
+          # MIT path: v6's default cache is a closed component under Gradle's Terms of Use
+          cache-provider: basic
+
+      # Maven Central answers "429 Too Many Requests" to GitHub's shared addresses now and then. A
+      # failed download is not a slower parser: fetch and compile first, up to three times, so the
+      # measurement below fails only for what it measures.
+      - name: Fetch dependencies and compile
+        working-directory: benchmarks
+        run: |
+          for attempt in 1 2 3; do
+            ../gradlew jmhClasses --no-daemon -Pkotlin.explicitApiMode=error && exit 0
+            echo "attempt $attempt failed; waiting before the next one"
+            sleep 60
+          done
+          exit 1
 
       - name: Run benchmarks
         working-directory: benchmarks
@@ -106,9 +131,11 @@ jobs:
               }, f, indent=2)
 
           # Set output
-          print(f"::set-output name=warnings::{len(warnings)}")
-          print(f"::set-output name=failures::{len(failures)}")
-          print(f"::set-output name=has-regressions::{len(failures) > 0}")
+          import os
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              out.write(f"warnings={len(warnings)}\n")
+              out.write(f"failures={len(failures)}\n")
+              out.write(f"has-regressions={str(len(failures) > 0).lower()}\n")
 
           if failures:
               print("\n❌ PERFORMANCE REGRESSIONS DETECTED")
