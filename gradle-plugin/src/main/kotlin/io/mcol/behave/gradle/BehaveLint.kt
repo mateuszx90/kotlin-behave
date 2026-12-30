@@ -11,7 +11,7 @@ import io.mcol.behave.gherkin.MethodNameGenerator
  * any declared step method that no feature references (a "dead" step). Missing steps are already
  * a compile error, so this covers the opposite direction.
  */
-object BehaveLint {
+internal object BehaveLint {
     data class FeatureParseError(val file: String, val line: Int, val message: String)
 
     data class Result(
@@ -30,9 +30,15 @@ object BehaveLint {
 
     private val overrideStepFun = Regex("""override\s+suspend\s+fun\s+(\w+)\s*\(""")
 
+    // Only files that actually define steps are scanned. Test sources are full of suspend
+    // overrides that have nothing to do with Gherkin — fakes, stubs, repository doubles — and
+    // every one of them used to surface as a dead step.
+    private val stepSourceMarker = Regex("""@BehaveFeature|@StepsMixin|StepsSpec\b""")
+
     /**
      * @param features map of feature file path → its raw text.
-     * @param stepSources the text of every step-definition source file.
+     * @param stepSources the text of candidate source files; the ones that neither carry a
+     * behave annotation nor implement a generated `*StepsSpec` are ignored.
      */
     fun analyze(features: Map<String, String>, stepSources: List<String>): Result {
         val parseErrors = mutableListOf<FeatureParseError>()
@@ -45,7 +51,10 @@ object BehaveLint {
                 referenced.addAll(MethodNameGenerator.resolveCollisions(pairs))
             }
         }
-        val declared = stepSources.flatMap(::declaredStepMethods).toSet()
+        val declared = stepSources
+            .filter { stepSourceMarker.containsMatchIn(it) }
+            .flatMap(::declaredStepMethods)
+            .toSet()
         val dead = (declared - referenced - lifecycleDenylist).sorted()
         return Result(parseErrors, dead)
     }

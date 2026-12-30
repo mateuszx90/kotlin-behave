@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "io.mcol.kotlin-behave"
-version = "0.1.0"
+version = "0.1.0-SNAPSHOT"
 
 dependencies {
     implementation(project(":gherkin"))
@@ -24,6 +24,7 @@ dependencies {
     // be on the test compilation classpath (pulled in via inheritClassPath) for the e2e
     // harness to reach a clean OK exit code rather than a downstream "unresolved reference".
     testImplementation(project(":kotest"))
+    testImplementation(project(":junit4"))
     testImplementation(libs.kotest.framework.engine)
     testImplementation(libs.kotlinx.coroutines.core)
 }

@@ -5,7 +5,7 @@
 `:core` is the runtime — the step-builder DSL, the Gherkin parser, the runner, and the type
 registry. It works standalone (no KSP, no Kotest): you register steps by hand and run them
 with the built-in `gherkin(...)` runner. Use it when you want the lightest setup or full
-control over wiring. Targets: JVM, JS, iOS, macOS, Linux.
+control over wiring. Targets: JVM, JS, Wasm, iOS, macOS, Linux.
 
 - [Dependency](#dependency)
 - [Defining steps](#defining-steps)
@@ -15,6 +15,7 @@ control over wiring. Targets: JVM, JS, iOS, macOS, Linux.
 - [Custom parameter types](#custom-parameter-types)
 - [DataTables, doc strings, and `Params`](#datatables-doc-strings-and-params)
 - [Hooks](#hooks)
+- [One step at a time](#one-step-at-a-time)
 
 ---
 
@@ -30,16 +31,16 @@ dependencies {
 
 `steps(factory) { ... }` builds a `StepDefinitions<C>`. Inside the block, `Given` / `When` /
 `Then` / `And` / `But` register a step expression and a suspend body. Placeholders like
-`{int}` and `{string}` are captured positionally and destructured from the lambda argument:
+`{int}` and `{string}` are captured positionally and read from the lambda's `Params` by index:
 
 ```kotlin
 class CounterCtx { var count = 0 }
 
 val counterSteps = steps(::CounterCtx) {
-    Given("the counter is {int}") { (n: Int) -> ctx.count = n }
+    Given("the counter is {int}") { params -> ctx.count = params[0] }
     When("I increment it") { ctx.count++ }
-    Then("the counter is {int}") { (n: Int) ->
-        assertEquals(n, ctx.count)
+    Then("the counter is {int}") { params ->
+        assertEquals(params[0], ctx.count)
     }
 }
 ```
@@ -66,18 +67,28 @@ suspend fun main() {
 Signatures:
 
 ```kotlin
-suspend fun <C> gherkin(path: String, steps: StepDefinitions<C>, tags: String? = null)
+suspend fun <C> gherkin(
+    path: String,
+    steps: StepDefinitions<C>,
+    tags: String? = null,
+    retries: Int = 0,
+    stepTimeoutMillis: Long = 0,
+)
 
 // Per-scenario wrapper — wrap each scenario in setup/teardown (Compose UI test, DB, etc.)
 suspend fun <C> gherkin(
     path: String,
     steps: StepDefinitions<C>,
     tags: String? = null,
+    retries: Int = 0,
+    stepTimeoutMillis: Long = 0,
     runScenario: suspend (ctx: C, run: suspend () -> Unit) -> Unit,
 )
 ```
 
-- **`tags`** — a filter expression, e.g. `"@smoke and not @wip"`.
+- **`tags`** — a filter expression, e.g. `"@smoke and not @wip"`. Without one, the `behave.tags` system property of the
+  test JVM is used, if it is set.
+- **`retries`** — extra attempts for a failing scenario. **`stepTimeoutMillis`** — time limit of each step, `0` for none.
 - **`runScenario`** — receives the scenario's `ctx` and a `run` lambda; call `run()` where you
   want the steps to execute, around your own setup/teardown.
 
@@ -90,11 +101,12 @@ For IDE test-tree reporting, use the [`:kotest` integration](kotest.md) instead 
 |---|---|---|---|
 | `{int}` | `Int` | `-?\d+` | `-42`, `100` |
 | `{long}` | `Long` | `-?\d+` | `-42`, `100` |
-| `{float}` | `Float` | `-?\d+\.?\d*` | `3.14`, `42` |
-| `{double}` | `Double` | `-?\d+\.?\d*` | `3.14`, `42.0` |
+| `{float}` | `Float` | `[-+]?(?:\d+\.?\d*\|\.\d+)(?:[eE][-+]?\d+)?` | `3.14`, `42`, `.5`, `+1.5`, `1e3` |
+| `{double}` | `Double` | `[-+]?(?:\d+\.?\d*\|\.\d+)(?:[eE][-+]?\d+)?` | `3.14`, `42.0`, `-2.5E-1` |
 | `{string}` | `String` | `"[^"]*"` (quoted) | `"hello world"` |
 | `{word}` | `String` | `\S+` | `hello`, `world123` |
 | `{boolean}` | `Boolean` | `true\|false` | `true`, `false` |
+| `{}` | `String` | a quoted text or one bare word; quotes are stripped | `"hello world"`, `hello` |
 
 Unquoted numbers and quoted strings are auto-detected even without an explicit placeholder.
 
@@ -107,7 +119,7 @@ val steps = steps(::Ctx) {
     // Scalar: {color} matches the pattern, converted from the captured String
     parameterType<Color>("color", "red|green|blue") { Color.valueOf(it.uppercase()) }
 
-    Given("I pick {color}") { (c: Color) -> ctx.color = c }
+    Given("I pick {color}") { params -> ctx.color = params[0] }
 }
 ```
 
@@ -127,7 +139,7 @@ annotations instead of manual registration.
 
 ## DataTables, doc strings, and `Params`
 
-Each step body receives a `Params`. Destructure it for positional placeholders, or read the
+Each step body receives a `Params`. Index it for positional placeholders, or read the
 attached `dataTable` / `docString`:
 
 ```kotlin
@@ -181,3 +193,42 @@ enum class ScenarioStatus { Passed, Failed, Pending, Skipped }
 
 With KSP you can also implement the `BeforeScenario` / `AfterScenario` / `ScenarioHooks`
 interfaces directly on your `*Steps` class — see [Kotest Integration](kotest.md).
+
+## One step at a time
+
+For a tool that holds a running system and takes steps one by one (a console, an agent, an
+editor), a table can be asked and used without a feature:
+
+```kotlin
+val steps = GherkinParser.parseSteps("""
+    Given the following pets:
+      | name |
+      | Rex  |
+    When I pick "Rex"
+""")
+
+for (step in steps) {
+    when (val result = petSteps.runStep(step, on = ctx)) {
+        is StepResult.Passed -> println("passed: ${result.ran.text}")
+        is StepResult.Failed -> println("failed: ${result.error}")
+        is StepResult.Undefined -> println("write: ${result.suggested.kotlin}")
+        is StepResult.Ambiguous -> println("which one? ${result.candidates.map { it.text }}")
+    }
+}
+```
+
+| Function | What it gives |
+|---|---|
+| `GherkinParser.parseSteps(text, after)` | The steps of a text with no `Feature:` around them, tables and doc strings attached. A line without a keyword is a step too. A heading or a tag throws. |
+| `StepDefinitions.runStep(step, on, candidate)` | Runs one step on the object given; `candidate` says which one of an `Ambiguous` answer. No hooks and no time limit: those belong to a scenario. |
+| `StepDefinitions.matching(step)` | The expressions the step fits; nothing runs. |
+| `StepDefinitions.expressions()` | Every expression, with its function and the `@StepsMixin` that holds its body (generated tables only). |
+| `StepDefinitions.sharedBy(mixin)` | The mixin's steps alone, to run on any object that has the mixin. |
+| `suggestSignature(step)` | The function and expression KSP would generate. The processor uses the same code (`StepSignature` in `:gherkin`); types from `@Type`, `@BehaveType` and `@BehaveCast` are not known here. |
+| `Scenario.outlineRow` | Which row of which outline a parsed scenario was made from. |
+
+A runner takes the first definition a step fits; `runStep` runs none when there are several, and
+names them. Reading a table makes no Steps object: the factory is called when a scenario starts, or
+when `ctx` is first used.
+
+To find a step among all features of a module, let KSP list the tables: [`@StepIndex`](ksp.md#stepindex--every-table-of-a-module).

@@ -68,6 +68,23 @@ class BehaveLintTest {
     }
 
     @Test
+    fun `suspend overrides in sources that define no steps are ignored`() {
+        val fake = """
+            class FakePostRepository : PostRepository {
+                override suspend fun refreshPosts(): Result<Unit> = Result.success(Unit)
+            }
+        """.trimIndent()
+        val steps = """
+            class LoginSteps : LoginStepsSpec {
+                override suspend fun iAmLoggedIn() {}
+                override suspend fun iSeeTheDashboard() {}
+            }
+        """.trimIndent()
+        val result = BehaveLint.analyze(mapOf("login.feature" to validFeature), listOf(fake, steps))
+        assertTrue(result.deadSteps.isEmpty(), "a test double is not a step source, got ${result.deadSteps}")
+    }
+
+    @Test
     fun `declaredStepMethods extracts override suspend fun names`() {
         val source = "override suspend fun fooBar() {}\n  override  suspend  fun baz(x: Int) {}"
         assertEquals(listOf("fooBar", "baz"), BehaveLint.declaredStepMethods(source))

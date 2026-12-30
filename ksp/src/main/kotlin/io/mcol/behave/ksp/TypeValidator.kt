@@ -78,6 +78,7 @@ internal object TypeValidator {
 
     /**
      * Extract placeholder type names from a step expression like "I have {int} items named {string}".
+     * The anonymous `{}` counts too (as an empty name): callers match the result by position.
      */
-    fun extractPlaceholderTypes(stepExpression: String): List<String> = Regex("\\{([^}]+)}").findAll(stepExpression).map { it.groupValues[1] }.toList()
+    fun extractPlaceholderTypes(stepExpression: String): List<String> = Regex("\\{([^}]*)}").findAll(stepExpression).map { it.groupValues[1] }.toList()
 }

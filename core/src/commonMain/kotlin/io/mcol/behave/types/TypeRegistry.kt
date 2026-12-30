@@ -33,6 +33,10 @@ class TypeRegistry {
             PlaceholderDef("{double}", "{double}", scalarPattern("double"), { it.toDouble() }),
             PlaceholderDef("{string}", "{string}", """"[^"]*"""", { it.removeSurrounding("\"") }),
             PlaceholderDef("{word}", "{word}", scalarPattern("word"), { it }),
+            // Anonymous: a quoted string or a bare word, quotes stripped. Emitted by KSP when one
+            // step is written both as `user types "a"` and as `user types <login>` in an outline —
+            // the outline row arrives unquoted at run time, which `{string}` alone would reject.
+            PlaceholderDef("{}", "{}", """"[^"]*"|[^\s"]+""", { it.removeSurrounding("\"") }),
             PlaceholderDef("{boolean}", "{boolean}", scalarPattern("boolean"), { it.toBooleanStrict() }),
         )
 
@@ -81,23 +85,21 @@ class TypeRegistry {
     }
 
     fun compile(expression: String): CompiledExpression {
-        val active = activePlaceholders()
-        var pattern = expression
-        val isCucumber = active.any { expression.contains(it.pattern) }
+        val active = activePlaceholders().distinctBy { it.pattern }
+        val byPattern = active.associateBy { it.pattern }
+        val placeholder = Regex(active.joinToString("|") { Regex.escape(it.pattern) })
 
-        if (isCucumber) {
-            // Collect (position, converter) pairs so converters are ordered by
-            // their left-to-right position in the expression, not by placeholder
-            // definition order.
-            val positioned = mutableListOf<Pair<Int, (String) -> Any>>()
-            for (ph in active) {
-                while (pattern.contains(ph.pattern)) {
-                    val pos = pattern.indexOf(ph.pattern)
-                    pattern = pattern.replaceFirst(ph.pattern, "(${ph.regexGroup})")
-                    positioned.add(pos to ph.convert)
+        if (placeholder.containsMatchIn(expression)) {
+            // One left-to-right pass: converters come out in the order the placeholders appear.
+            // (Measuring positions in a string whose earlier placeholders were already expanded to
+            // regex groups of different lengths mis-orders them once a pattern grows.)
+            val converters = mutableListOf<(String) -> Any>()
+            val pattern =
+                placeholder.replace(expression) { m ->
+                    val ph = byPattern.getValue(m.value)
+                    converters.add(ph.convert)
+                    "(${ph.regexGroup})"
                 }
-            }
-            val converters = positioned.sortedBy { it.first }.map { it.second }
             val regex = Regex("^$pattern$")
             return CompiledExpression(regex) { match ->
                 match.groupValues.drop(1).mapIndexed { i, v -> converters[i](v) }

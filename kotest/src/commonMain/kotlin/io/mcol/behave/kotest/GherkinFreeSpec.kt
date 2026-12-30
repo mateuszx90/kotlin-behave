@@ -1,7 +1,9 @@
 package io.mcol.behave.kotest
 
 import io.kotest.core.spec.style.FreeSpec
+import io.mcol.behave.runner.BehaveReports
 import io.mcol.behave.runner.GherkinRunner
+import io.mcol.behave.runner.ScenarioResult
 import io.mcol.behave.runner.loadFeature
 import io.mcol.behave.steps.Hook
 import io.mcol.behave.steps.MissingStepException
@@ -36,7 +38,7 @@ import io.mcol.behave.steps.StepInfo
  *
  * @param tags Optional tag filter expression, e.g. "@smoke and not @wip"
  */
-fun <C> FreeSpec.gherkin(
+public fun <C> FreeSpec.gherkin(
     path: String,
     steps: StepDefinitions<C>,
     tags: String? = null,
@@ -45,14 +47,17 @@ fun <C> FreeSpec.gherkin(
     runScenario: suspend (ctx: C, run: suspend () -> Unit) -> Unit,
 ) {
     val feature = loadFeature(path)
+    val collected = mutableListOf<ScenarioResult>()
     beforeSpec { steps.stepBuilder.beforeAllHooks.forEach { it() } }
     afterSpec { steps.stepBuilder.afterAllHooks.asReversed().forEach { it() } }
+    afterSpec { publishReport(path, feature, collected) }
     "Feature: ${feature.name}" - {
         for (scenario in feature.scenarios) {
             "Scenario: ${scenario.name}" {
                 val singleScenario = feature.copy(scenarios = listOf(scenario))
                 val result = GherkinRunner(steps, tags, retries, stepTimeoutMillis)
                     .runWithPerScenarioRunner(singleScenario, runScenario)
+                collected += result.scenarios
                 if (result.hasFailures) {
                     val failed = result.scenarios.first { !it.passed && !it.pending && !it.skipped }
                     throw failed.error ?: AssertionError("Scenario '${failed.name}' failed at step: ${failed.failedStep}")
@@ -87,7 +92,7 @@ fun <C> FreeSpec.gherkin(
  *   each step is its own leaf test inside a scenario container (classic BDD IDE reporting,
  *   hooks run via beforeContainer/afterContainer).
  */
-fun <C> FreeSpec.gherkin(
+public fun <C> FreeSpec.gherkin(
     path: String,
     steps: StepDefinitions<C>,
     tags: String? = null,
@@ -96,8 +101,10 @@ fun <C> FreeSpec.gherkin(
     stepTimeoutMillis: Long = 0,
 ) {
     val feature = loadFeature(path)
+    val collected = mutableListOf<ScenarioResult>()
     beforeSpec { steps.stepBuilder.beforeAllHooks.forEach { it() } }
     afterSpec { steps.stepBuilder.afterAllHooks.asReversed().forEach { it() } }
+    afterSpec { publishReport(path, feature, collected) }
 
     if (scenarioAsTest) {
         "Feature: ${feature.name}" - {
@@ -105,6 +112,7 @@ fun <C> FreeSpec.gherkin(
                 "Scenario: ${scenario.name}" {
                     val singleScenario = feature.copy(scenarios = listOf(scenario))
                     val result = GherkinRunner(steps, tags, retries, stepTimeoutMillis).run(singleScenario)
+                    collected += result.scenarios
                     if (result.hasFailures) {
                         val failed = result.scenarios.first { !it.passed && !it.pending && !it.skipped }
                         throw failed.error ?: AssertionError("Scenario '${failed.name}' failed at step: ${failed.failedStep}")
@@ -138,6 +146,12 @@ fun <C> FreeSpec.gherkin(
                 steps.stepBuilder.afterHooks.asReversed()
                     .filter { it.appliesTo(scenarioTags) }
                     .forEach { hook -> runCatching { dispatchHook(hook, info, steps.stepBuilder.ctx) } }
+                collected += ScenarioResult(
+                    name = scenarioName,
+                    passed = result.isSuccess,
+                    error = result.errorOrNull,
+                    durationMillis = result.duration.inWholeMilliseconds,
+                )
             }
         }
 
@@ -177,7 +191,7 @@ fun <C> FreeSpec.gherkin(
     }
 }
 
-private suspend fun <C> dispatchHook(
+internal suspend fun <C> dispatchHook(
     hook: Hook<C>,
     info: ScenarioInfo,
     ctx: C,
@@ -188,7 +202,7 @@ private suspend fun <C> dispatchHook(
     }
 }
 
-private suspend fun <C> dispatchStepHook(
+internal suspend fun <C> dispatchStepHook(
     hook: StepHook<C>,
     info: StepInfo,
     ctx: C,
@@ -197,4 +211,19 @@ private suspend fun <C> dispatchStepHook(
         is StepHook.WithCtx -> hook.block(ctx)
         is StepHook.WithStepAndCtx -> hook.block(info, ctx)
     }
+}
+
+/**
+ * Hands the feature's outcome to [BehaveReports] and rewrites the report files. Runs in
+ * `afterSpec`, so the report on disk is complete after every feature — whatever happens to the
+ * JVM afterwards. A failure to write never fails the tests it reports on.
+ */
+private fun publishReport(
+    path: String,
+    feature: io.mcol.behave.model.Feature,
+    collected: List<ScenarioResult>,
+) {
+    BehaveReports.record(path, feature, collected)
+    runCatching { BehaveReports.write() }
+        .onFailure { println("kotlin-behave: could not write the report to '${BehaveReports.directory()}': ${it.message}") }
 }

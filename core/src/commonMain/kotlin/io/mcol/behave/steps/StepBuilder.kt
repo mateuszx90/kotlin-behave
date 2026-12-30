@@ -5,6 +5,7 @@ import io.mcol.behave.runner.matches
 import io.mcol.behave.runner.parseTagFilter
 import io.mcol.behave.types.Params
 import io.mcol.behave.types.TypeRegistry
+import kotlin.reflect.KClass
 
 sealed interface Hook<C> {
     /** When non-null, the hook only fires for scenarios whose tags satisfy this expression. */
@@ -25,8 +26,19 @@ sealed interface StepHook<C> {
     class WithStepAndCtx<C>(val block: suspend (StepInfo, C) -> Unit) : StepHook<C>
 }
 
+@Suppress("TooManyFunctions") // A DSL: one short function for each keyword and hook.
 class StepBuilder<C>(val factory: () -> C) {
-    var ctx: C = factory()
+    private var current: Lazy<C> = lazy(LazyThreadSafetyMode.NONE, factory)
+
+    /**
+     * The object steps run on. A runner sets a new one for every scenario; until then it is made on
+     * first use, so a table can be read ([expressions]) without making a Steps object.
+     */
+    var ctx: C
+        get() = current.value
+        set(value) {
+            current = lazyOf(value)
+        }
     private val entries = mutableListOf<StepEntry<C>>()
     val beforeHooks = mutableListOf<Hook<C>>()
     val afterHooks = mutableListOf<Hook<C>>()
@@ -95,11 +107,22 @@ class StepBuilder<C>(val factory: () -> C) {
         afterStepHooks.add(StepHook.WithStepAndCtx(fn))
     }
 
-    fun Given(expr: String, fn: suspend (Params) -> Unit) = register(expr, fn)
-    fun When(expr: String, fn: suspend (Params) -> Unit) = register(expr, fn)
-    fun Then(expr: String, fn: suspend (Params) -> Unit) = register(expr, fn)
-    fun And(expr: String, fn: suspend (Params) -> Unit) = register(expr, fn)
-    fun But(expr: String, fn: suspend (Params) -> Unit) = register(expr, fn)
+    public fun Given(expr: String, fn: suspend (Params) -> Unit) = register(expr, fn)
+    public fun When(expr: String, fn: suspend (Params) -> Unit) = register(expr, fn)
+    public fun Then(expr: String, fn: suspend (Params) -> Unit) = register(expr, fn)
+    public fun And(expr: String, fn: suspend (Params) -> Unit) = register(expr, fn)
+    public fun But(expr: String, fn: suspend (Params) -> Unit) = register(expr, fn)
+
+    /**
+     * A step whose generated function is `suspend fun` [function]: `iOpen(string: String)`.
+     * For the KSP processor, see [DeclaredStep].
+     */
+    public fun step(function: String): DeclaredStep<C> = DeclaredStep(this, "suspend fun $function", sharedBy = null)
+
+    /** The same for a step whose body is in [mixin]. */
+    @Suppress("UNCHECKED_CAST") // A shared body asks its object for the mixin alone, and the entries are erased.
+    public fun <M : Any> step(function: String, mixin: KClass<M>): DeclaredStep<M> =
+        DeclaredStep(this as StepBuilder<M>, "suspend fun $function", sharedBy = mixin)
 
     fun pending(message: String = "Step is pending"): Nothing = throw PendingException(message)
 
@@ -113,6 +136,10 @@ class StepBuilder<C>(val factory: () -> C) {
 
     private fun register(expr: String, fn: suspend (Params) -> Unit) {
         entries.add(StepEntry(expr, fn))
+    }
+
+    internal fun add(entry: StepEntry<C>) {
+        entries.add(entry)
     }
 
     internal fun build(): StepDefinitions<C> = StepDefinitions(factory, this, entries.toList(), typeRegistry)

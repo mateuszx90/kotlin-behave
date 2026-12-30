@@ -11,24 +11,27 @@ import io.mcol.behave.steps.StepDefinitions
 import io.mcol.behave.steps.StepHook
 import io.mcol.behave.steps.StepInfo
 import kotlinx.coroutines.withTimeout
+import kotlin.time.TimeSource
 
-data class ScenarioResult(
+public data class ScenarioResult(
     val name: String,
     val passed: Boolean,
     val pending: Boolean = false,
     val skipped: Boolean = false,
     val error: Throwable? = null,
     val failedStep: String? = null,
+    /** Wall-clock time of the last attempt (hooks included); `0` for skipped scenarios. */
+    val durationMillis: Long = 0,
 )
 
-data class RunResult(
+public data class RunResult(
     val featureName: String,
     val scenarios: List<ScenarioResult>,
 ) {
     val hasFailures: Boolean get() = scenarios.any { !it.passed && !it.pending && !it.skipped }
 }
 
-class GherkinRunner<C>(
+public class GherkinRunner<C>(
     private val stepDefinitions: StepDefinitions<C>,
     private val tags: String? = null,
     private val retries: Int = 0,
@@ -113,6 +116,7 @@ class GherkinRunner<C>(
     }
 
     internal suspend fun executeScenario(feature: Feature, scenario: Scenario): ScenarioResult {
+        val startedAt = TimeSource.Monotonic.markNow()
         val beforeHooks = stepDefinitions.stepBuilder.beforeHooks
         val afterHooks = stepDefinitions.stepBuilder.afterHooks
         val scenarioInfoBefore = ScenarioInfo(scenario.name, scenario.tags, ScenarioStatus.Passed)
@@ -185,10 +189,23 @@ class GherkinRunner<C>(
             }
         }
 
+        val durationMillis = startedAt.elapsedNow().inWholeMilliseconds
         return when {
-            isPending -> ScenarioResult(scenario.name, passed = false, pending = true, failedStep = failedStep)
-            stepError != null -> ScenarioResult(scenario.name, passed = false, error = stepError, failedStep = failedStep)
-            else -> ScenarioResult(scenario.name, passed = true)
+            isPending -> ScenarioResult(
+                scenario.name,
+                passed = false,
+                pending = true,
+                failedStep = failedStep,
+                durationMillis = durationMillis,
+            )
+            stepError != null -> ScenarioResult(
+                scenario.name,
+                passed = false,
+                error = stepError,
+                failedStep = failedStep,
+                durationMillis = durationMillis,
+            )
+            else -> ScenarioResult(scenario.name, passed = true, durationMillis = durationMillis)
         }
     }
 

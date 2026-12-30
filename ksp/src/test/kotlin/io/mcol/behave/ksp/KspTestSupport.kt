@@ -21,7 +21,7 @@ import java.nio.file.Files
  * a temp project directory and wires those two options accordingly; the `path` passed to
  * `@BehaveFeature(...)` must match the key used in [compile]'s `features` map.
  */
-object KspTestSupport {
+internal object KspTestSupport {
 
     /** Outcome of a single processor run. */
     data class Outcome(
@@ -60,6 +60,7 @@ object KspTestSupport {
         features: Map<String, String>,
         sources: List<SourceFile>,
         featureDir: String = "features",
+        options: Map<String, String> = emptyMap(),
     ): Outcome {
         val projectDir = Files.createTempDirectory("behave-ksp").toFile()
         for ((path, content) in features) {
@@ -76,6 +77,7 @@ object KspTestSupport {
                 symbolProcessorProviders += BehaveProcessorProvider()
                 processorOptions["behave.projectDir"] = projectDir.absolutePath
                 processorOptions["behave.featureDir"] = featureDir
+                processorOptions.putAll(options)
             }
         }
 

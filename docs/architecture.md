@@ -9,10 +9,13 @@ per-scenario lifecycle.
 
 | Module | Purpose | Targets |
 |--------|---------|---------|
-| `:core` | Runtime: step builder, Gherkin parser, runner, type registry | JVM, JS, iOS, macOS, Linux |
-| `:kotest` | Kotest FreeSpec integration | JVM, JS, iOS, macOS, Linux |
-| `:annotations` | `@BehaveFeature`, `@Type`, `@TypeConverter`, `@BehaveType`, `@BehaveCast`, `@StepsMixin`, `@DivergentStep` (compile-only) | JVM, JS, iOS, macOS, Linux |
-| `:ksp` | KSP processor — generates `*StepsSpec` interfaces at build time | JVM |
+| `:gherkin` | What every module shares: step names, signatures and expressions, value types, the build-time parser | JVM, JS, Wasm, iOS, macOS, Linux |
+| `:core` | Runtime: step builder, Gherkin parser, runner, type registry, reports, one step at a time | JVM, JS, Wasm, iOS, macOS, Linux |
+| `:kotest` | Kotest FreeSpec integration | JVM, JS, Wasm, iOS, macOS, Linux |
+| `:junit4` | JUnit 4 runner, for Android instrumented tests | JVM |
+| `:annotations` | `@BehaveFeature`, `@Type`, `@TypeConverter`, `@BehaveType`, `@BehaveCast`, `@StepsMixin`, `@DivergentStep`, `@Retry`, `@StepIndex` (source retention) | JVM, JS, Wasm, iOS, macOS, Linux |
+| `:ksp` | KSP processor — generates `*StepsSpec` interfaces and test classes at build time | JVM |
+| `:gradle-plugin` | `io.mcol.kotlin-behave` and `io.mcol.kotlin-behave.multiplatform` | Gradle |
 
 ## Full setup flow
 
@@ -23,7 +26,7 @@ graph LR
         A["@BehaveFeature<br/>:annotations"] -->|scanned by| KSP
         KSP -->|generates| SPEC["*StepsSpec<br/>interface"]
         KSP -->|generates| VAL["val generated*Steps<br/>instance"]
-        KSP -->|generates| TEST["*GherkinTest<br/>FreeSpec class"]
+        KSP -->|generates| TEST["*GherkinTest<br/>Kotest, JUnit 4 or kotlin.test"]
     end
 
     subgraph yourcode ["Your Code"]

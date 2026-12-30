@@ -105,11 +105,34 @@ data class Scenario(
     val steps: List<Step>,
     val rows: List<Map<String, String>> = emptyList(),
     val tags: Set<String> = emptySet(),
+    /** Free text between the heading and the first step. Empty when the author wrote none. */
+    val description: String = "",
+    /**
+     * `#` comment lines attached to this scenario, in order, with the `#` stripped.
+     *
+     * A comment attaches to the element it precedes — unless description text follows it first, in
+     * which case it belongs to the block it sits in.
+     */
+    val comments: List<String> = emptyList(),
+    /** Which Examples row of which outline this scenario was made from; null for a plain scenario. */
+    val outlineRow: OutlineRow? = null,
 )
+
+/**
+ * A row of a Scenario Outline.
+ *
+ * @property outline the outline's name as written, without the row's values the scenario's name ends with.
+ * @property number counted from 1 through all Examples tables of the outline. The values are in [Scenario.rows].
+ */
+public data class OutlineRow(val outline: String, val number: Int)
 
 data class Feature(
     val name: String,
     val background: Background? = null,
     val scenarios: List<Scenario>,
     val tags: Set<String> = emptySet(),
+    /** Free text between `Feature:` and the first Background/Rule/Scenario. */
+    val description: String = "",
+    /** `#` comment lines directly above the `Feature:` line, in order, with the `#` stripped. */
+    val comments: List<String> = emptyList(),
 )

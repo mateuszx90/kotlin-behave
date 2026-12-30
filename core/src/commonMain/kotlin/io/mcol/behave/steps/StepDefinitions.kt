@@ -4,6 +4,7 @@ import io.mcol.behave.model.DataTable
 import io.mcol.behave.model.Step
 import io.mcol.behave.types.Params
 import io.mcol.behave.types.TypeRegistry
+import kotlin.reflect.KClass
 
 class DuplicateStepException(
     expr: String,
@@ -20,6 +21,10 @@ class MissingStepException(
 data class StepEntry<C>(
     val expression: String,
     val fn: suspend (Params) -> Unit,
+    /** The generated function's head, `suspend fun iOpen(string: String)`; null for a step written by hand. */
+    val signature: String? = null,
+    /** The `@StepsMixin` whose body it runs; null when the Steps class has its own. */
+    val sharedBy: KClass<*>? = null,
 )
 
 class StepDefinitions<C>(
@@ -37,23 +42,41 @@ class StepDefinitions<C>(
         for (entry in entries) {
             val compiled = typeRegistry.compile(entry.expression)
             val match = compiled.regex.matchEntire(stepText) ?: continue
-            val rawParams = compiled.convert(match)
-
-            // If a DataTable is attached and a table type converter is registered,
-            // map rows automatically and inject the resulting List<T> into params.
-            val tableConverter = typeRegistry.findTableConverter()
-            val (resolvedParams, resolvedTable) =
-                if (dataTable != null && tableConverter != null) {
-                    val mapped = dataTable.rows.map { tableConverter(it) }
-                    (rawParams + listOf(mapped)) to null
-                } else {
-                    rawParams to dataTable
-                }
-
-            val params = Params(resolvedParams, resolvedTable, docString, docStringContentType)
-            return { entry.fn(params) }
+            return bind(entry, compiled.convert(match), dataTable, docString, docStringContentType)
         }
         return null
+    }
+
+    /** Every entry whose expression fits [stepText]; [find] takes the first of them. */
+    internal fun entriesFor(stepText: String): List<StepEntry<C>> = entries.filter { typeRegistry.compile(it.expression).regex.matches(stepText) }
+
+    /** What runs when [step], which fits [entry], is taken. Throws when a value cannot be converted. */
+    internal fun bodyOf(entry: StepEntry<C>, step: Step): suspend () -> Unit {
+        val compiled = typeRegistry.compile(entry.expression)
+        val match = requireNotNull(compiled.regex.matchEntire(step.text)) { "\"${step.text}\" does not fit \"${entry.expression}\"" }
+        return bind(entry, compiled.convert(match), step.dataTable, step.docString, step.docStringContentType)
+    }
+
+    private fun bind(
+        entry: StepEntry<C>,
+        rawParams: List<Any>,
+        dataTable: DataTable?,
+        docString: String?,
+        docStringContentType: String?,
+    ): suspend () -> Unit {
+        // If a DataTable is attached and a table type converter is registered,
+        // map rows automatically and inject the resulting List<T> into params.
+        val tableConverter = typeRegistry.findTableConverter()
+        val (resolvedParams, resolvedTable) =
+            if (dataTable != null && tableConverter != null) {
+                val mapped = dataTable.rows.map { tableConverter(it) }
+                (rawParams + listOf(mapped)) to null
+            } else {
+                rawParams to dataTable
+            }
+
+        val params = Params(resolvedParams, resolvedTable, docString, docStringContentType)
+        return { entry.fn(params) }
     }
 
     fun find(step: Step): (suspend () -> Unit)? = find(step.text, step.dataTable, step.docString, step.docStringContentType)

@@ -42,15 +42,21 @@ position in the text**, not by definition order.
 |-------------|-------------|----------------|-------------|
 | `{int}`     | `-?\d+`        | `toInt()`            | `Int`     |
 | `{long}`    | `-?\d+`        | `toLong()`           | `Long`    |
-| `{float}`   | `-?\d+\.?\d*`  | `toFloat()`          | `Float`   |
-| `{double}`  | `-?\d+\.?\d*`  | `toDouble()`         | `Double`  |
+| `{float}`   | `[-+]?(?:\d+\.?\d*\|\.\d+)(?:[eE][-+]?\d+)?` | `toFloat()`          | `Float`   |
+| `{double}`  | `[-+]?(?:\d+\.?\d*\|\.\d+)(?:[eE][-+]?\d+)?` | `toDouble()`         | `Double`  |
 | `{boolean}` | `true\|false`  | `toBooleanStrict()`  | `Boolean` |
 | `{word}`    | `\S+`          | (raw)                | `String`  |
 | `{string}`  | `"[^"]*"`      | strips the quotes    | `String`  |
+| `{}`        | `"[^"]*"\|[^\s"]+` | strips the quotes, if any | `String` |
 
 Notes:
-- `{float}`/`{double}` accept a **bare integer** (`5`) and a **trailing dot** (`5.`) — the regex is
-  `-?\d+\.?\d*`, not `-?\d+\.\d+`.
+- `{float}`/`{double}` follow Cucumber Expressions' float spelling: an optional sign, a leading-dot
+  fraction (`.5`) and an exponent (`1e3`, `-2.5E-1`); they also accept a **bare integer** (`5`) and a
+  **trailing dot** (`5.`). `{int}`/`{long}` stay `-?\d+` (no `+`, as in Cucumber). There is no locale:
+  a decimal comma (`1,5`) is plain text, as in Cucumber's JS and Ruby ports.
+- An Examples column is typed by these same regexes, not by Kotlin's `toDoubleOrNull()`: `+5`
+  is a `Double` column, and `NaN`, `Infinity`, `5d` stay `String`. A column mixing integers and
+  decimals stays `String`.
 - The regex only decides whether a step *matches*. The converter can still fail at runtime:
   `{int}` matches `9999999999` but `toInt()` overflows. (The KSP processor catches that at build
   time — see below.)

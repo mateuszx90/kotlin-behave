@@ -1,0 +1,129 @@
+package io.mcol.behave.runner
+
+import io.mcol.behave.model.Background
+import io.mcol.behave.model.DataTable
+import io.mcol.behave.model.Feature
+import io.mcol.behave.model.Keyword
+import io.mcol.behave.model.Scenario
+import io.mcol.behave.model.Step
+import io.mcol.behave.runner.CucumberJsonReport.FeatureRun
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class HtmlReportTest {
+    private val feature = Feature(
+        name = "Login & <flow>",
+        background = Background(listOf(Step(Keyword.GIVEN, "the app is open"))),
+        scenarios = listOf(
+            Scenario("passes", listOf(Step(Keyword.WHEN, "I log in"), Step(Keyword.THEN, "I see home")), tags = setOf("@smoke")),
+            Scenario(
+                "fails",
+                listOf(
+                    Step(
+                        Keyword.WHEN,
+                        "I click",
+                        dataTable = DataTable(listOf(mapOf("button" to "Log <in>"))),
+                    ),
+                    Step(Keyword.THEN, "it works"),
+                ),
+            ),
+            Scenario("pends", listOf(Step(Keyword.WHEN, "TODO step"))),
+            Scenario("filtered", listOf(Step(Keyword.WHEN, "never runs"))),
+        ),
+    )
+
+    private val result = RunResult(
+        featureName = feature.name,
+        scenarios = listOf(
+            ScenarioResult("passes", passed = true, durationMillis = 1_250),
+            ScenarioResult("fails", passed = false, error = IllegalStateException("boom <x>"), failedStep = "it works", durationMillis = 40),
+            ScenarioResult("pends", passed = false, pending = true, failedStep = "TODO step"),
+            ScenarioResult("filtered", passed = false, skipped = true),
+        ),
+    )
+
+    private val html = HtmlReport.render(listOf(FeatureRun(feature, result, uri = "features/login.feature")), generatedAt = "2026-01-01")
+
+    @Test
+    fun `summary tiles carry the totals`() {
+        assertContains(html, """<div class="tile "><span class="value">1</span><span class="label">Features</span></div>""")
+        assertContains(html, """<div class="tile "><span class="value">4</span><span class="label">Scenarios</span></div>""")
+        assertContains(html, """<div class="tile passed"><span class="value">1</span>""")
+        assertContains(html, """<div class="tile failed"><span class="value">1</span>""")
+        assertContains(html, """<div class="tile pending"><span class="value">1</span>""")
+        assertContains(html, """<div class="tile skipped"><span class="value">1</span>""")
+    }
+
+    @Test
+    fun `page verdict follows the failures`() {
+        assertContains(html, """<body class="failed">""")
+        val green = HtmlReport.render(listOf(FeatureRun(feature, result.copy(scenarios = result.scenarios.filter { it.passed }))))
+        assertContains(green, """<body class="passed">""")
+    }
+
+    @Test
+    fun `feature and scenario names are escaped`() {
+        assertContains(html, "Login &amp; &lt;flow&gt;")
+        assertFalse("<flow>" in html)
+        assertContains(html, "Log &lt;in&gt;")
+    }
+
+    @Test
+    fun `failed scenario opens expanded passing one stays collapsed`() {
+        assertContains(html, """<details class="scenario failed" open>""")
+        assertContains(html, """<details class="scenario passed">""")
+    }
+
+    @Test
+    fun `steps carry per-step verdicts`() {
+        // "fails": background passed -> "I click" passed -> "it works" failed.
+        assertContains(html, """<li class="step passed">""")
+        assertContains(html, """<li class="step failed">""")
+        assertContains(html, """<span class="keyword">Then</span> it works""")
+        // "pends" and "filtered"
+        assertContains(html, """<li class="step pending">""")
+        assertContains(html, """<li class="step skipped">""")
+        assertContains(html, """<li class="step passed background">""")
+    }
+
+    @Test
+    fun `failure message and stack trace sit under the failing step`() {
+        assertContains(html, """<p class="message">boom &lt;x&gt;</p>""")
+        assertContains(html, "<summary>Stack trace</summary><pre>")
+        assertContains(html, "IllegalStateException")
+    }
+
+    @Test
+    fun `data tables render as html tables`() {
+        assertContains(html, """<table class="datatable">""")
+        assertContains(html, "<th>button</th>")
+        assertContains(html, "<td>Log &lt;in&gt;</td>")
+    }
+
+    @Test
+    fun `tags uri durations and footer are rendered`() {
+        assertContains(html, """<span class="tag">@smoke</span>""")
+        assertContains(html, """<p class="uri">features/login.feature</p>""")
+        assertContains(html, """<span class="duration">1.2 s</span>""")
+        assertContains(html, """<span class="duration">40 ms</span>""")
+        assertContains(html, "Generated by kotlin-behave at 2026-01-01")
+    }
+
+    @Test
+    fun `durations format by magnitude`() {
+        assertEquals("999 ms", HtmlReport.formatDuration(999))
+        assertEquals("1.0 s", HtmlReport.formatDuration(1_000))
+        assertEquals("12.3 s", HtmlReport.formatDuration(12_345))
+        assertEquals("2 min 5 s", HtmlReport.formatDuration(125_000))
+    }
+
+    @Test
+    fun `an empty run still renders a page`() {
+        val empty = HtmlReport.render(emptyList())
+        assertTrue(empty.startsWith("<!DOCTYPE html>"))
+        assertContains(empty, "No features were run.")
+    }
+}

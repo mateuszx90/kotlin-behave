@@ -12,7 +12,7 @@ private val featureCache = mutableMapOf<String, Feature>()
  * Looks up [FeatureRegistry] first (populated at build time by code-gen); falls back to
  * [readResource] for runtime classpath/filesystem reads on platforms that support it.
  */
-fun loadFeature(path: String): Feature = featureCache.getOrPut(path) {
+public fun loadFeature(path: String): Feature = featureCache.getOrPut(path) {
     val content = FeatureRegistry.get(path) ?: readResource(path)
     // Reject the same structural problems the build does (on JVM; no-op elsewhere) so a feature
     // edited after the build fails fast instead of running silently wrong.
@@ -24,7 +24,7 @@ fun loadFeature(path: String): Feature = featureCache.getOrPut(path) {
 }
 
 /** Run all scenarios in [path] against [steps]. Suspend — call from runTest {} or a Kotest spec. */
-suspend fun <C> gherkin(
+public suspend fun <C> gherkin(
     path: String,
     steps: StepDefinitions<C>,
     tags: String? = null,
@@ -47,7 +47,7 @@ suspend fun <C> gherkin(
  * [runScenario] receives a suspending [run] lambda — call it to execute the scenario's
  * Before hooks → Background steps → Scenario steps → After hooks.
  */
-suspend fun <C> gherkin(
+public suspend fun <C> gherkin(
     path: String,
     steps: StepDefinitions<C>,
     tags: String? = null,
